@@ -1,5 +1,4 @@
-﻿#define uint unsigned int
-#define N 3u
+﻿#define N 3u
 #define SIZE 3u
 #define BITSIZE 2u
 #define BITSIZE_MASK ((1u << BITSIZE) - 1u)
@@ -7,23 +6,26 @@
 #define CUBIES_COUNT 27u
 // Largest position-orbit (cluster) of THIS cube -- host-injected max over ClusterIndex groups (TRubikCube.MaxClusterSize).
 // SIZE-independent bound (<= N!*2^(N-1)); sizes the coherence scratch (scr/grp/stateDone) instead of the whole-cube CUBIES_COUNT.
-#define MAX_CLUSTER 12u
+#define MAX_ORBIT 12u
 #define PLANES_COUNT (N*(N-1)/2)
 #define GENERATIONS_COUNT 50
-#define GENES_COUNT 32
-#define POPULATION_COUNT 4096
-#define WINNERS_RATIO 10
+#define GENES_COUNT STUB
+//#define POPULATION_COUNT 4096
+//#define POPULATION_COUNT 8192
+#define POPULATION_COUNT 16384
+//#define POPULATION_COUNT 32768
+//#define POPULATION_COUNT 65536
+#define WINNERS_RATIO 3
 // Percentage of children rebuilt by macro-mutation (fresh seed + conjugate) in SelCrossover.
 // The only mutation operator - single-gene random mutation was removed.
-#define MUTATION_RATIO 1
+#define MUTATION_RATIO 3
 // Target (as a percentage of the population) for the number of DISTINCT seed sequences the host
 // builds. Init pre-seeds that many specimens (specimenID < numSeeds) with a cubie-undoing sequence;
 // the rest get fully random genes. The actual numSeeds is capped by how many distinct decompositions
 // the active cubie has - often far fewer than the target (e.g. <= 3 for N=3, where the collateral
 // axis is forced), so most of the population starts random and the real seeding pressure comes from
 // macro-mutation, not Init.
-#define SEED_RATIO 50
-
+#define SEED_RATIO 100
 // A/B switch for the host seed generator (read by BuildSeedMoves, not the shader): 1 = mixed-Givens modes
 // (draw a random mode per seed -> macro-moves on deep cubies), 0 = baseline (mode 0 only -> standard minimal
 // decompositions). Flip to 0 to measure whether the macro-move seeds actually speed up solving.
@@ -59,19 +61,20 @@
 // This exceeds the achievable maximum, so each active-cluster
 // magnitude term stays strictly below 1.
 //#define MAX_CUBIE_L1 (N * (1 << BITS_PER_ROW))
-#define MAX_CUBIE_L1 (1 << (BITS_PER_ROW * N))
-//#define MAX_CUBIE_L1 (N * ((1 << (BITS_PER_ROW - 1)) + N - 1))   // stara formuła, dopasowana do nowej nazwy BITS_PER_ROW
+//#define MAX_CUBIE_STATE ((1 << (BITS_PER_ROW * N + 1)) - 1)
+//#define MAX_CUBIE_STATE ((1 << (BITS_PER_ROW * (N + 1)) - 1))
+#define MAX_CUBIE_STATE ((1 << BITS_PER_ROW * N) - 1)
 
 // Per-cubie penalty = moves-to-solve (active axes, dominant) * (MAX_CUBIE_L1 + 1) + L1 (tiebreak).
 // Rigorous upper bound: m <= N active axes, L1 <= MAX_CUBIE_L1; still exceeds the achievable maximum,
 // so each active-cluster magnitude term stays strictly below 1.
-#define MAX_CUBIE_STATE (N * (MAX_CUBIE_L1 + 1) + MAX_CUBIE_L1)
+//#define MAX_CUBIE_STATE (N * (MAX_CUBIE_L1 + 1) + MAX_CUBIE_L1)
 
 // Slot width (in genes) reserved for one Init seed sequence. Mixed-Givens seed modes trace macro-move
 // paths longer than the N-1 minimal solve; the greedy path length is bounded by the plane count
 // P = N*(N-1)/2 (mode moves-to-solve can't exceed the number of planes), so reserve that many genes.
-#define SEED_STRIDE (N * (N - 1) / 2)
-#define STALL_LIMIT 5
+#define SEED_STRIDE (3 * N)
+#define STALL_LIMIT 1
 
 // Extra factor on the two-equal-blocks states (k+k = 2+2, 4+4, 8+8) ONLY, to tilt the k+0 vs k+k rung.
 // In the ACTIVE suma/(G*N) metric k+0 and k+k have EQUAL suma, so below the floor (fitness ~ suma) they already
@@ -83,8 +86,9 @@
 //#define TWIN    0.714    // k+k lepsze  (partner nagradzany)   = 1/1.4
 //#define PAIR EQUAL
 //#define SSIGN -1
-#define MEASURE P2+NS_SeedGpu90Mut10L1
+#define MEASURE AmaxCoh1
 
 // Max number of scene lights the render fragment shader can consume (sizes the Lights UBO array).
 // The host uploads only the enabled lights (up to this cap) and their actual count in the header.
 #define MAX_LIGHTS 8
+#define BROKEN_CAP 4u

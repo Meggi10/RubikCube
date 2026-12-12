@@ -24,7 +24,7 @@ namespace RubikCube
         public static TMove Decode(int code)
         {
             var move = new TMove();
-            var coords = DimsSizes.BitIndexToCoords(code);
+            var coords = DimsSizes.BitToSub(code);
             move.Angle = coords[0];
             move.Plane = coords[1];
             move.Axis = coords[2];
@@ -32,10 +32,10 @@ namespace RubikCube
             return move;
         }
 
-        public int Encode()
-        {
-            return DimsSizes.CoordsToBitIndex(new int[] { Angle, Plane, Axis, Slice });
-        }
+public int Encode()
+{
+    return DimsSizes.SubToBit(new int[] { Angle, Plane, Axis, Slice });
+}
 
         // Inverse move: keep axis/plane/slice, negate the angle in quarter-turns (1<->3, 2 and 0 stay).
         public static int GetRevCode(int code)
@@ -45,17 +45,17 @@ namespace RubikCube
             return (code & ~3) | newAngle;
         }
 
-        //public bool IsValid
-        //{
-        //    get
-        //    {
-        //        if (Axis >= TAffine.N) return false;
-        //        if (Plane >= TAffine.Planes.Length) return false;
-        //        if (TAffine.Planes[Plane][0] == Axis || TAffine.Planes[Plane][1] == Axis)
-        //            ;
-        //        return true;
-        //    }
-        //}
+        public bool IsValid
+        {
+            get
+            {
+                if (Axis >= TAffine.N) return false;
+                if (Plane >= TAffine.Planes.Length) return false;
+                if (TAffine.Planes[Plane][0] == Axis || TAffine.Planes[Plane][1] == Axis)
+                    return false;
+                return true;
+            }
+        }
 
     }
 }

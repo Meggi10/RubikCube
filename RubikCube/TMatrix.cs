@@ -52,7 +52,7 @@ namespace TGL
         //    DimSizes = new int[] { RowsCount, ColsCount };
         //}
 
-        public TMatrix(TDims dims) : base(dims.TotalLinearSize)
+        public TMatrix(TDims dims) : base(dims.LinearSize)
         {
             Dims = dims;
             Cols = new TCols();

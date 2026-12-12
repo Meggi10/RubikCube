@@ -23,7 +23,7 @@ namespace RubikCube
         //List<TMove> Moves = new List<TMove>();
         Dictionary<string, List<TMove>> Solutions = new Dictionary<string, List<TMove>>();
         int MoveNo;
-        public TRubikCube RubikCube;// = new TRubikCube();
+        public TRubikCube RubikCube = new TRubikCube();
         public TRubikSolver Solver;   // created fresh in button1_Click (interactive) / per run in the batch -- exists only while solving
         //public TScene Scene = new TScene();
         //public TCamera Camera;
@@ -38,6 +38,7 @@ namespace RubikCube
             tglView1.Context.Scene = Scene;
             //Camera.Parent = Scene.Root;
             Light.Parent = Scene.Root;
+            RubikCube.Parent = Scene.Root;
             //Light.Transform.Origin = new TVector(0, 0, 1);
             //TransparencyBox.Checked = true;
             tglView1.MouseWheel += TglView1_MouseWheel;
@@ -50,14 +51,6 @@ namespace RubikCube
             //Root.Rotate(Math.Min(TAffine.Planes.Length - 1, 2), (float)e.Delta / 60);
             //Root.Rotate(Math.Min(TAffine.Planes.Length - 1, 3), (float)e.Delta / 60);
             tglView1.Invalidate();
-        }
-
-        private void TRubikForm_Load(object sender, EventArgs e)
-        {
-            //tglView1.Context.Root = Scene.Root;
-            RubikCube = new TRubikCube();
-            RubikCube.Parent = Scene.Root;
-            //LoadSolutions();
         }
 
         Point StartPos;
@@ -121,10 +114,12 @@ namespace RubikCube
             for (int i = 0; i < pal.Length; i++)
                 pal[i] = Color.FromArgb(255 - i, 255 - i, 255 - i);
             TMatrix.Palette = pal;
-            var bmp = new Bitmap(gridSize * TAffine.N, gridSize * TAffine.N);
-            using (var g = Graphics.FromImage(bmp))
+            gc.ScaleTransform(StateBox.ClientRectangle.Width / (float)(gridSize * TAffine.N),
+                              StateBox.ClientRectangle.Height / (float)(gridSize * TAffine.N));
+            //var bmp = new Bitmap(gridSize * TAffine.N, gridSize * TAffine.N);
+            //using (var g = Graphics.FromImage(bmp))
             {
-                g.Clear(Color.White);
+                gc.Clear(Color.White);
                 for (int y = 0; y < gridSize; y++)
                     for (int x = 0; x < gridSize; x++)
                     {
@@ -141,7 +136,7 @@ namespace RubikCube
                             //        else if (M[m, n] < -0.1)
                             //            bmp.SetPixel(x_, y_, Color.Gray);
                             //    }
-                            g.DrawImage(M.Image, x * TAffine.N, y * TAffine.N);
+                            gc.DrawImage(M.Image, x * TAffine.N, y * TAffine.N);
                         }
                         //if (grid[y, x] != 0)
                         //{
@@ -152,20 +147,21 @@ namespace RubikCube
                         //}
                     }
             }
-            gc.DrawImage(bmp, StateBox.ClientRectangle);
+            //gc.DrawImage(bmp, StateBox.ClientRectangle);
 
             // Thin pale-red grid, one line per cubie-matrix cell, to help locate a cubie's block. Low alpha so
             // the dense grid stays light and doesn't glare (raise the alpha in the Pen if you want it stronger).
             var rect = StateBox.ClientRectangle;
             if (gridSize < rect.Width / 2)
             {
-                using (var gridPen = new Pen(Color.FromArgb(70, 210, 40, 40)))
+                using (var gridPen = new Pen(Color.FromArgb(70, 210, 40, 40), 0))
                     for (int k = 0; k <= gridSize; k++)
                     {
-                        float gx = rect.X + rect.Width * k / (float)gridSize;
-                        float gy = rect.Y + rect.Height * k / (float)gridSize;
-                        gc.DrawLine(gridPen, gx, rect.Y, gx, rect.Bottom);
-                        gc.DrawLine(gridPen, rect.X, gy, rect.Right, gy);
+                        //float gx = rect.X + rect.Width * k / (float)gridSize;
+                        //float gy = rect.Y + rect.Height * k / (float)gridSize;
+                        float g = k * TAffine.N;
+                        gc.DrawLine(gridPen, g, 0, g, gridSize * TAffine.N);
+                        gc.DrawLine(gridPen, 0, g, gridSize * TAffine.N, g);
                     }
             }
         }
@@ -209,7 +205,19 @@ namespace RubikCube
             if (newCluster) UpdateClusterInfo();
             ItersBox.Text = Solver.IterationsCount.ToString();
             ItersBox.Refresh();
-            if (Solver.Best == null) return;                            // whole cube solved -> stop (timer not restarted)
+            if (Solver.ActiveOrbit == null)
+            {
+                if (TrajectoryBox.Checked)
+                {
+                    var path = Application.StartupPath + "\\";
+                    var traj = Solver.Trajectory;
+                    var sbT = new StringBuilder();
+                    foreach (var l in traj) sbT.AppendLine(l);
+                    var trajFile = $"trajectory.txt";
+                    try { System.IO.File.WriteAllText(path + trajFile, sbT.ToString()); } catch { }
+                }
+                return;                            // whole cube solved -> stop (timer not restarted)
+            }
 
             if (moves.Count > 0)                              // a move was accepted
             {
@@ -419,8 +427,8 @@ namespace RubikCube
 
         private void stateSpaceToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            var spaceForm = new TSpaceForm();
-            spaceForm.ShowDialog();
+            //var spaceForm = new TSpaceForm();
+            //spaceForm.ShowDialog();
         }
 
         private void numericUpDown1_ValueChanged(object sender, EventArgs e)
@@ -459,27 +467,18 @@ namespace RubikCube
 
         private void saveClustersToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            TRubikCube.Size = 7;
-            RubikCube.Parent = null;
-            RubikCube = new TRubikCube();
-            RubikCube.Parent = Scene.Root;
+            TRubikCube.Size = 3;
+            TAffine.N = 4;
+            UpdateView();
+            foreach (var cubie in RubikCube.Cubies)
+                cubie.State = 3;
 
-            var cubies = new List<TCubie>();
-            cubies.Add(RubikCube.Cubies[0]);
-            cubies.Add(RubikCube.Cubies[1]);
-            cubies.Add(RubikCube.Cubies[2]);
-            cubies.Add(RubikCube.Cubies[3]);
-            cubies.Add(RubikCube.Cubies[4]);
-            cubies.Add(RubikCube.Cubies[5]);
-
-            for (int i = 0; i < cubies.Count; i++)
+            for (int i = 0; i < RubikCube.Orbits.Count; i++)
             {
-                foreach (var cubie in RubikCube.Cubies)
-                    cubie.State = 3;
-                var cluster = RubikCube.Clusters[cubies[i].ClusterIndex - 1];   // the cubie's cluster (geometry, no solver target)
-                foreach (var cubie in cluster.Cubies)
+                var orbit = RubikCube.Orbits[i];
+                foreach (var cubie in orbit.Cubies)
                     cubie.State = 0;
-                SaveConfig("Cluster" + i.ToString() + ".cfg");
+                SaveConfig("Orbit" + i.ToString() + ".cfg");
             }
         }
 
@@ -490,31 +489,31 @@ namespace RubikCube
 
         private void showClusterToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            //TRubikCube.Size = 5;
-            //RubikCube.Parent = null;
-            //RubikCube = new TRubikCube();
-            //RubikCube.Parent = Root;
-            ////tglView1.Context.Root.LoadIdentity();
+            TRubikCube.Size = 3;
+            TAffine.N = 4;
+            UpdateView();
+            //tglView1.Context.Root.LoadIdentity();
             //Root.Rotation = new TVector();
-            //foreach (var cubie in RubikCube.Cubies)
-            //{
-            //    cubie.State = 3;
-            //    cubie.Transparent = true;
-            //}
-            ////var ccubie = RubikCube.Cubies[0, 2, 0];
-            //for (var level = 1; level <= 9; level++)
-            //{
-            //    RubikCube.GetActCubie();
-            //    foreach (var ccubie in RubikCube.ActCluster)
-            //    {
-            //        ccubie.State = 0;
-            //        ccubie.Transparent = false;
-            //    }
-            //}
-            //Camera.Roll(45);
-            ////tglView1.Context.Root.RotateY(90);
-            //Camera.Pitch(225);
-            //tglView1.Invalidate();
+            foreach (var cubie in RubikCube.Cubies)
+            {
+                cubie.State = 3;
+                //cubie.Transparent = true;
+            }
+            //var ccubie = RubikCube.Cubies[0, 2, 0];
+            int level = 5;
+            for (var i = 0; i < level; i++)
+            {
+                var orbit = RubikCube.Orbits[i];
+                foreach (var cubie in orbit.Cubies)
+                    cubie.State = 0;
+            }
+            RubikCube.Rotate(0, 45);
+            RubikCube.Rotate(1, 45);
+            RubikCube.Rotate(2, 45);
+            RubikCube.Rotate(3, 45);
+            RubikCube.Rotate(4, 45);
+            RubikCube.Rotate(5, 45);
+            tglView1.Invalidate();
         }
 
         private void greedyTestToolStripMenuItem_Click(object sender, EventArgs e)
@@ -545,24 +544,17 @@ namespace RubikCube
             ShowTextDialog("Seed pool stats", report);
         }
 
-        private void verifyClustersToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            var report = TGreedyDiversity.VerifyClusterOrbits();
-            System.Diagnostics.Debug.WriteLine(report);
-            ShowTextDialog("Cluster-orbit verification", report);
-        }
-
         // --- Batch measurement: solve N fresh scrambles headless, record the GA count of each, append a summary
         //     to Docs/batch_results.txt. Runs on the UI thread (freezes the window for the duration) -- it is a
         //     measurement tool, not interactive. A run that exceeds BATCH_CAP GA is recorded as a hang (DNF).
-        const int BATCH_RUNS = 10;
-        const int BATCH_CAP = 30000;
-        static readonly string BatchFile =
-            @"D:\_Moje Dane\_Moje Programy\Visual C#\RubikCubeND\Docs\batch_results.txt";
+        int BATCH_RUNS = 10;
+        const int BATCH_CAP = 100000;
+        static readonly string BatchFile = "batch_results.txt";
 
         private void batch10ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (MoveTimer.Enabled) return;                 // don't fight an interactive solve in progress
+            BATCH_RUNS = (int)BatchCountBox.Value;
             var title = Text;
             var results = new int[BATCH_RUNS];
             var hung = new bool[BATCH_RUNS];
@@ -593,10 +585,10 @@ namespace RubikCube
             Array.Sort(sorted);
             double mean = results.Average();
             double var = results.Select(v => (v - mean) * (v - mean)).Average();
-            double median = BATCH_RUNS % 2 == 1
-                ? sorted[BATCH_RUNS / 2]
-                : (sorted[BATCH_RUNS / 2 - 1] + sorted[BATCH_RUNS / 2]) / 2.0;
+            double median = sorted[BATCH_RUNS / 2];
             int hangCount = hung.Count(h => h);
+            var timeMean = times.Average();
+            double timeSD = Math.Sqrt(times.Select(v => (v - timeMean) * (v - timeMean)).Average());
 
             var sb = new StringBuilder();
             var measure = Gpu.TryGetDefine("MEASURE");
@@ -614,11 +606,12 @@ namespace RubikCube
                           $"mean {mean:F0}   std {Math.Sqrt(var):F0}   var {var:F0}" +
                           (hangCount > 0 ? $"   HANGS {hangCount}/{BATCH_RUNS}" : ""));
             double totMs = times.Sum(), totGen = results.Sum();   // ms/1k-gen = per-generation cost -> the GPU-efficiency knob (coherence-on costs more)
-            sb.AppendLine($"time ms: total {totMs:F0}   mean {times.Average():F0}   tail {times.Max():F0}   " +
+            sb.AppendLine($"time ms: total {totMs:F0}   mean {timeMean:F0}  std {timeSD:F0}  tail {times.Max():F0}   " +
                           $"ms/1k-gen {(totGen > 0 ? 1000.0 * totMs / totGen : 0):F1}");
             var report = sb.ToString();
 
-            try { System.IO.File.AppendAllText(BatchFile, report); }
+            var path = Application.StartupPath + "\\";
+            try { System.IO.File.AppendAllText(path + BatchFile, report); }
             catch (Exception ex) { report += "\n(could not write file: " + ex.Message + ")"; }
             if (worstTraj != null)                          // dump ONLY the worst run's per-step trajectory (overwrite each batch)
             {
@@ -629,30 +622,30 @@ namespace RubikCube
                 var safeMeasure = string.IsNullOrEmpty(measure)                   // per-MEASURE file so each metric keeps its own trace
                     ? "none"
                     : string.Concat(measure.Trim().Split(System.IO.Path.GetInvalidFileNameChars()));   // strip '*' etc., keep '+'
-                var trajFile = BatchFile.Replace("batch_results.txt", $"worst_trajectory_{safeMeasure}.txt");
-                try { System.IO.File.WriteAllText(trajFile, sbT.ToString()); } catch { }
+                var trajFile = $"worst_trajectory_{safeMeasure}.txt";
+                try { System.IO.File.WriteAllText(path + trajFile, sbT.ToString()); } catch { }
             }
             ShowTextDialog("Batch " + BATCH_RUNS, report);
         }
 
-        // Status labels: which cluster is being solved (by ClusterIndex, 1-based) out of the total, and how
+        // Status labels: which cluster is being solved (by ClusterIndex, 0-based) out of the total, and how
         // many of the active cluster's cubies are already solved. ActiveCubie == null means the cube is solved.
         private void UpdateClusterInfo()
         {
-            if (RubikCube == null || RubikCube.Cubies == null) return;
-            if (Solver == null || Solver.ActiveCubie == null)
+            //if (RubikCube == null || RubikCube.Cubies == null) return;
+            if (Solver == null || Solver.ActiveOrbit == null)
             {
-                ClusterLbl.Text = $"Cluster {RubikCube.Clusters.Count}";
+                ClusterLbl.Text = "Cluster -";
                 ScrambledLbl.Text = "Scrambled -";
                 StructureBox.Text = "Struct -";
                 return;
             }
-            int scrambled = Solver.ActiveCluster.ScrambledCount;
-            ClusterLbl.Text = $"Cluster {RubikCube.Clusters.Count - Solver.ActiveCubie.ClusterIndex}";
+            int scrambled = Solver.ActiveOrbit.ScrambledCount;
+            ClusterLbl.Text = $"Cluster {RubikCube.Orbits.Count - 1 - Solver.ActiveOrbit.Index}";
             ScrambledLbl.Text = $"Scrambled {scrambled}";
             // Coherence decomposition of the residual, as the METRIC sees it ("4+2", "2+1+1") - reported by the
             // evaluator itself, so it can never drift from the metric the way an eyeball reading does.
-            StructureBox.Text = "Struct " + (Solver.Best == null ? "-" : TRubikGenome.DescribeStructure(Solver.Best.Structure, TAffine.N));
+            //StructureBox.Text = "Struct " + (Solver.Best == null ? "-" : TRubikGenome.DescribeStructure(Solver.Best.Structure, Solver.Best.Ladder));
             //StructureBox.Refresh();
         }
 

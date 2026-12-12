@@ -35,6 +35,7 @@
             System.Windows.Forms.DataVisualization.Charting.Series series2 = new System.Windows.Forms.DataVisualization.Charting.Series();
             MoveTimer = new System.Windows.Forms.Timer(components);
             panel1 = new System.Windows.Forms.Panel();
+            TrajectoryBox = new System.Windows.Forms.CheckBox();
             ErrorBox = new System.Windows.Forms.TextBox();
             ItersBox = new System.Windows.Forms.TextBox();
             TimeBox = new System.Windows.Forms.TextBox();
@@ -77,13 +78,13 @@
             verifyManoeuvresToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             seedStatsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             batch10ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            verifyClustersToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             openFileDialog1 = new System.Windows.Forms.OpenFileDialog();
             stateGridBindingSource = new System.Windows.Forms.BindingSource(components);
             tRubikCubeBindingSource = new System.Windows.Forms.BindingSource(components);
             saveFileDialog1 = new System.Windows.Forms.SaveFileDialog();
             tglView1 = new TGL.TGLView();
-            TrajectoryBox = new System.Windows.Forms.CheckBox();
+            BatchCountBox = new System.Windows.Forms.NumericUpDown();
+            label2 = new System.Windows.Forms.Label();
             panel1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)chart2).BeginInit();
             ((System.ComponentModel.ISupportInitialize)DimsBox).BeginInit();
@@ -93,6 +94,7 @@
             menuStrip1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)stateGridBindingSource).BeginInit();
             ((System.ComponentModel.ISupportInitialize)tRubikCubeBindingSource).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)BatchCountBox).BeginInit();
             SuspendLayout();
             // 
             // MoveTimer
@@ -102,6 +104,8 @@
             // 
             // panel1
             // 
+            panel1.Controls.Add(label2);
+            panel1.Controls.Add(BatchCountBox);
             panel1.Controls.Add(TrajectoryBox);
             panel1.Controls.Add(ErrorBox);
             panel1.Controls.Add(ItersBox);
@@ -137,6 +141,18 @@
             panel1.Name = "panel1";
             panel1.Size = new System.Drawing.Size(498, 851);
             panel1.TabIndex = 8;
+            // 
+            // TrajectoryBox
+            // 
+            TrajectoryBox.AutoSize = true;
+            TrajectoryBox.Location = new System.Drawing.Point(362, 46);
+            TrajectoryBox.Margin = new System.Windows.Forms.Padding(3, 4, 3, 4);
+            TrajectoryBox.Name = "TrajectoryBox";
+            TrajectoryBox.Size = new System.Drawing.Size(125, 24);
+            TrajectoryBox.TabIndex = 43;
+            TrajectoryBox.Text = "Trajectory Log";
+            TrajectoryBox.UseVisualStyleBackColor = true;
+            TrajectoryBox.CheckedChanged += TrajectoryBox_CheckedChanged;
             // 
             // ErrorBox
             // 
@@ -406,7 +422,7 @@
             button2.Name = "button2";
             button2.Size = new System.Drawing.Size(89, 49);
             button2.TabIndex = 10;
-            button2.Text = "Shuffle";
+            button2.Text = "Scramble";
             button2.UseVisualStyleBackColor = true;
             button2.Click += button2_Click;
             // 
@@ -433,7 +449,7 @@
             // 
             // fileToolStripMenuItem
             // 
-            fileToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { openToolStripMenuItem, saveToolStripMenuItem, saveClustersToolStripMenuItem, showClusterToolStripMenuItem, makeMovesToolStripMenuItem, undoMovesToolStripMenuItem, greedyTestToolStripMenuItem, orientClusterToolStripMenuItem, verifyManoeuvresToolStripMenuItem, seedStatsToolStripMenuItem, batch10ToolStripMenuItem, verifyClustersToolStripMenuItem });
+            fileToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { openToolStripMenuItem, saveToolStripMenuItem, saveClustersToolStripMenuItem, showClusterToolStripMenuItem, makeMovesToolStripMenuItem, undoMovesToolStripMenuItem, greedyTestToolStripMenuItem, orientClusterToolStripMenuItem, verifyManoeuvresToolStripMenuItem, seedStatsToolStripMenuItem, batch10ToolStripMenuItem });
             fileToolStripMenuItem.Name = "fileToolStripMenuItem";
             fileToolStripMenuItem.Size = new System.Drawing.Size(46, 24);
             fileToolStripMenuItem.Text = "File";
@@ -441,84 +457,77 @@
             // openToolStripMenuItem
             // 
             openToolStripMenuItem.Name = "openToolStripMenuItem";
-            openToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            openToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             openToolStripMenuItem.Text = "Open";
             openToolStripMenuItem.Click += openToolStripMenuItem_Click;
             // 
             // saveToolStripMenuItem
             // 
             saveToolStripMenuItem.Name = "saveToolStripMenuItem";
-            saveToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            saveToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             saveToolStripMenuItem.Text = "Save";
             saveToolStripMenuItem.Click += saveToolStripMenuItem_Click;
             // 
             // saveClustersToolStripMenuItem
             // 
             saveClustersToolStripMenuItem.Name = "saveClustersToolStripMenuItem";
-            saveClustersToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            saveClustersToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             saveClustersToolStripMenuItem.Text = "Save Clusters";
             saveClustersToolStripMenuItem.Click += saveClustersToolStripMenuItem_Click;
             // 
             // showClusterToolStripMenuItem
             // 
             showClusterToolStripMenuItem.Name = "showClusterToolStripMenuItem";
-            showClusterToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            showClusterToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             showClusterToolStripMenuItem.Text = "Show Cluster";
             showClusterToolStripMenuItem.Click += showClusterToolStripMenuItem_Click;
             // 
             // makeMovesToolStripMenuItem
             // 
             makeMovesToolStripMenuItem.Name = "makeMovesToolStripMenuItem";
-            makeMovesToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            makeMovesToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             // 
             // undoMovesToolStripMenuItem
             // 
             undoMovesToolStripMenuItem.Name = "undoMovesToolStripMenuItem";
-            undoMovesToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            undoMovesToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             undoMovesToolStripMenuItem.Text = "Undo Moves";
             undoMovesToolStripMenuItem.Click += undoMovesToolStripMenuItem_Click;
             // 
             // greedyTestToolStripMenuItem
             // 
             greedyTestToolStripMenuItem.Name = "greedyTestToolStripMenuItem";
-            greedyTestToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            greedyTestToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             greedyTestToolStripMenuItem.Text = "Greedy Diversity";
             greedyTestToolStripMenuItem.Click += greedyTestToolStripMenuItem_Click;
             // 
             // orientClusterToolStripMenuItem
             // 
             orientClusterToolStripMenuItem.Name = "orientClusterToolStripMenuItem";
-            orientClusterToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            orientClusterToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             orientClusterToolStripMenuItem.Text = "Orientation Cluster";
             orientClusterToolStripMenuItem.Click += orientClusterToolStripMenuItem_Click;
             // 
             // verifyManoeuvresToolStripMenuItem
             // 
             verifyManoeuvresToolStripMenuItem.Name = "verifyManoeuvresToolStripMenuItem";
-            verifyManoeuvresToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            verifyManoeuvresToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             verifyManoeuvresToolStripMenuItem.Text = "Verify Manoeuvres";
             verifyManoeuvresToolStripMenuItem.Click += verifyManoeuvresToolStripMenuItem_Click;
             // 
             // seedStatsToolStripMenuItem
             // 
             seedStatsToolStripMenuItem.Name = "seedStatsToolStripMenuItem";
-            seedStatsToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            seedStatsToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             seedStatsToolStripMenuItem.Text = "Seed Pool Stats";
             seedStatsToolStripMenuItem.Click += seedStatsToolStripMenuItem_Click;
             // 
             // batch10ToolStripMenuItem
             // 
             batch10ToolStripMenuItem.Name = "batch10ToolStripMenuItem";
-            batch10ToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
+            batch10ToolStripMenuItem.Size = new System.Drawing.Size(224, 26);
             batch10ToolStripMenuItem.Text = "Batch 10 Solves";
             batch10ToolStripMenuItem.Click += batch10ToolStripMenuItem_Click;
-            // 
-            // verifyClustersToolStripMenuItem
-            // 
-            verifyClustersToolStripMenuItem.Name = "verifyClustersToolStripMenuItem";
-            verifyClustersToolStripMenuItem.Size = new System.Drawing.Size(222, 26);
-            verifyClustersToolStripMenuItem.Text = "Verify Cluster Orbits";
-            verifyClustersToolStripMenuItem.Click += verifyClustersToolStripMenuItem_Click;
             // 
             // openFileDialog1
             // 
@@ -545,17 +554,24 @@
             tglView1.MouseDown += tglView1_MouseDown;
             tglView1.MouseMove += tglView1_MouseMove;
             // 
-            // TrajectoryBox
+            // BatchCountBox
             // 
-            TrajectoryBox.AutoSize = true;
-            TrajectoryBox.Location = new System.Drawing.Point(362, 46);
-            TrajectoryBox.Margin = new System.Windows.Forms.Padding(3, 4, 3, 4);
-            TrajectoryBox.Name = "TrajectoryBox";
-            TrajectoryBox.Size = new System.Drawing.Size(125, 24);
-            TrajectoryBox.TabIndex = 43;
-            TrajectoryBox.Text = "Trajectory Log";
-            TrajectoryBox.UseVisualStyleBackColor = true;
-            TrajectoryBox.CheckedChanged += TrajectoryBox_CheckedChanged;
+            BatchCountBox.Location = new System.Drawing.Point(423, 73);
+            BatchCountBox.Margin = new System.Windows.Forms.Padding(3, 4, 3, 4);
+            BatchCountBox.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
+            BatchCountBox.Name = "BatchCountBox";
+            BatchCountBox.Size = new System.Drawing.Size(56, 27);
+            BatchCountBox.TabIndex = 44;
+            BatchCountBox.Value = new decimal(new int[] { 10, 0, 0, 0 });
+            // 
+            // label2
+            // 
+            label2.AutoSize = true;
+            label2.Location = new System.Drawing.Point(362, 75);
+            label2.Name = "label2";
+            label2.Size = new System.Drawing.Size(49, 20);
+            label2.TabIndex = 45;
+            label2.Text = "Batch:";
             // 
             // TRubikForm
             // 
@@ -569,7 +585,6 @@
             Margin = new System.Windows.Forms.Padding(3, 4, 3, 4);
             Name = "TRubikForm";
             Text = "Rubik's Cube";
-            Load += TRubikForm_Load;
             panel1.ResumeLayout(false);
             panel1.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)chart2).EndInit();
@@ -581,6 +596,7 @@
             menuStrip1.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)stateGridBindingSource).EndInit();
             ((System.ComponentModel.ISupportInitialize)tRubikCubeBindingSource).EndInit();
+            ((System.ComponentModel.ISupportInitialize)BatchCountBox).EndInit();
             ResumeLayout(false);
             PerformLayout();
 
@@ -626,7 +642,6 @@
         private System.Windows.Forms.ToolStripMenuItem verifyManoeuvresToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem seedStatsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem batch10ToolStripMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem verifyClustersToolStripMenuItem;
         private System.Windows.Forms.BindingSource tRubikCubeBindingSource;
         private System.Windows.Forms.BindingSource stateGridBindingSource;
         private System.Windows.Forms.PictureBox StateBox;
@@ -642,6 +657,8 @@
         private System.Windows.Forms.TextBox TimeBox;
         private System.Windows.Forms.TextBox ErrorBox;
         private System.Windows.Forms.CheckBox TrajectoryBox;
+        private System.Windows.Forms.Label label2;
+        private System.Windows.Forms.NumericUpDown BatchCountBox;
     }
 }
 

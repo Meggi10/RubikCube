@@ -22,7 +22,7 @@ void main() {
         // CPU's unique selection). The penalty only grows fitness, so the global minimum is never
         // penalised and index 0 stays a true best.
         if (Population[a].Fitness == Population[b].Fitness) {
-            Population[b].Fitness = floatBitsToUint(uintBitsToFloat(Population[b].Fitness) + float(CUBIES_COUNT));
+            Population[b].Fitness = floatBitsToUint(uintBitsToFloat(Population[b].Fitness) + float(BROKEN_CAP + 1));//float(CUBIES_COUNT));
         } else if (Population[a].Fitness > Population[b].Fitness) {
             Specimen swapped = Population[a];
             Population[a] = Population[b];

@@ -1,6 +1,4 @@
 using GA;
-using Microsoft.VisualBasic;
-using Microsoft.VisualBasic.Devices;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -22,7 +20,7 @@ namespace RubikCube
         // Cluster STRUCTURE (orbits) of THIS cube -- pure geometry. Per-instance now (each holds its own cubie
         // refs), built by the two ctors. The SEARCH target (which cluster/cubie is active, what's solved) lives
         // on TRubikSolver, not here -- a cube has no "active cubie".
-        public List<TCluster> Clusters = new List<TCluster>();
+        public List<TOrbit> Orbits;
 
         //sbyte[] Transforms;
         //public int[,] StateGrid2
@@ -54,7 +52,7 @@ namespace RubikCube
                     for (int pos = 0; pos < Cubies.Length; pos++)
                     {
                         var cubie = Cubies[pos];
-                        stateGrid[cubie.Index, pos] = cubie.Transform.M;
+                        stateGrid[cubie.PositionIndex, pos] = cubie.Transform.M;
                     }
                 }
                 return stateGrid;
@@ -62,84 +60,85 @@ namespace RubikCube
             set { stateGrid = value; }
         }
 
-        public TRubikCube()
-        {
-            var scale = new TVector(TAffine.N);
-            TCubie.Scaling = new TVector(TAffine.N);
-            var dimSizes = new int[TAffine.N];
-            var s = 0.9f / (TAffine.N - 1);// / (TAffine.N - 2);
-            for (int dim = 0; dim < TAffine.N; dim++)
-            {
-                dimSizes[dim] = Size;
-                scale[dim] = 1f / Size;
-                TCubie.Scaling[dim] = s;
-            }
-            TCubie.DimsSizes = new TDims(dimSizes);
-            Cubies = new TCubie[TCubie.DimsSizes.TotalLinearSize];
-            TCubie.MaxScore = 1 << 2 * TAffine.Planes.Length;
-            //TCubie.Cube = CreateHyperCube();
-            //TMove.UpdateSizeMatrix();
-            C = (Size - 1) / 2f;
-            Scale(scale);
-            for (int i = 0; i < Cubies.Length; i++)
-            {
-                var cubie = new TCubie();
-                cubie.Transform = TAffine.CreateScale(TCubie.Scaling);
-                cubie.GivensOrder = TVector.Uniform(TAffine.N);               
-                cubie.StartIndex = i; // setter stamps the sparse orbit-based ClusterIndex
-                cubie.Parent = this;
-                Cubies[i] = cubie;
-            }
-            CreateClusters();
-        }
+public TRubikCube()
+{
+    var scale = new TVector(TAffine.N);
+    var dimSizes = new int[TAffine.N];
+    TCubie.Scaling = 0.9f / (TAffine.N - 1);// / (TAffine.N - 2);
+    TCubie.Cube = TCubie.CreateHyperCube();
+    for (int dim = 0; dim < TAffine.N; dim++)
+    {
+        dimSizes[dim] = Size;
+        scale[dim] = 1f / Size;
+    }
+    TCubie.DimsSizes = new TDims(dimSizes);
+    Cubies = new TCubie[TCubie.DimsSizes.LinearSize];
+    //TCubie.MaxScore = 1 << 2 * TAffine.Planes.Length;
+    C = (Size - 1) / 2f;
+    Scale(scale);
+    for (int i = 0; i < Cubies.Length; i++)
+    {
+        var cubie = new TCubie();               
+        cubie.HomeIndex = i;
+        cubie.Parent = this;
+        Cubies[i] = cubie;
+    }
+    CreateOrbits();
+}
 
         // The Index setter stamps each cubie with a sparse ORBIT index (linear index of its sorted |coords|
         // from the centre - a distance class), so values are non-contiguous and run into the thousands. Remap
-        // them to a dense, sequential cluster rank 1,2,3,... in ascending orbit order: now ClusterIndex reads
-        // as a real "k-th cluster" and Clusters.Count is the number of clusters. NextCluster (min ClusterIndex)
-        // and ActiveCluster (equality) depend only on order and equality - both preserved by this monotonic
+        // them to a dense, sequential orbit rank 1,2,3,... in ascending orbit order: now OrbitIndex reads
+        // as a real "k-th orbit" and Orbits.Count is the number of orbits. NextOrbit (min OrbitIndex)
+        // and ActiveOrbit (equality) depend only on order and equality - both preserved by this monotonic
         // remap - so the solve order is unchanged.
-        private void CreateClusters()
+        void CreateOrbits()
         {
-            Clusters.Clear();
-            var byOrbit = new List<TCubie>(Cubies);
-            byOrbit.Sort((a, b) => a.ClusterIndex.CompareTo(b.ClusterIndex));
-            int orbit = int.MinValue;
-            TCluster cluster = null;
-            foreach (var cubie in byOrbit)
+            Orbits = new List<TOrbit>();
+            var orbitIds = new int[Cubies.Length];
+            for (int i = 0; i < Cubies.Length; i++)
+                orbitIds[i] = Cubies[i].GetOrbitId();
+            var byOrbit = (TCubie[])Cubies.Clone();
+            Array.Sort(orbitIds, byOrbit);
+            int orbitId = int.MinValue;
+            var orbit = new TOrbit();
+            for (int i = 0; i < byOrbit.Length; i++)
             {
-                if (cubie.ClusterIndex != orbit)
+                var cubie = byOrbit[i];
+                if (orbitIds[i] != orbitId)
                 {
-                    cluster = new TCluster();
-                    Clusters.Add(cluster);
-                    orbit = cubie.ClusterIndex;
+                    orbit = new TOrbit();
+                    orbit.Index = Orbits.Count;
+                    Orbits.Add(orbit);
+                    orbitId = orbitIds[i];
                 }
-                cubie.ClusterIndex = Clusters.Count;
-                cluster.Cubies.Add(cubie);   // this cube's cubie objects; Clusters[k-1] is the rank-k cluster
+                cubie.Orbit = orbit;
+                orbit.Cubies.Add(cubie);
             }
-            TCluster.MaxSize = Clusters.Max(c => c.Cubies.Count);
+            TOrbit.MaxSize = Orbits.Max(o => o.Cubies.Count);
+            //var canTranspose = TOrbit.CanSwapTwoInsideOut(Orbits);
         }
 
-        public TRubikCube(TRubikCube src)
-        {
-            Cubies = new TCubie[src.Cubies.Length];
-            for (int pos = 0; pos < Cubies.Length; pos++)
-            {
-                var cubie = src.Cubies[pos].Copy();
-                cubie.Parent = this;
-                Cubies[pos] = cubie;
-            }
-            // Mirror the cluster STRUCTURE by StartIndex: membership is geometry (identical for this N/SIZE), but
-            // the refs must point at THIS copy's cubies (Cubies is indexed by StartIndex). No SEARCH target is
-            // copied here -- that belongs to a TRubikSolver (a solver copy ctor when Solutions needs it).
-            foreach (var srcCluster in src.Clusters)
-            {
-                var cluster = new TCluster();
-                foreach (var cubie in srcCluster.Cubies)
-                    cluster.Cubies.Add(Cubies[cubie.StartIndex]);
-                Clusters.Add(cluster);
-            }
-        }
+        //public TRubikCube(TRubikCube src)
+        //{
+        //    Cubies = new TCubie[src.Cubies.Length];
+        //    for (int pos = 0; pos < Cubies.Length; pos++)
+        //    {
+        //        var cubie = src.Cubies[pos].Copy();
+        //        cubie.Parent = this;
+        //        Cubies[pos] = cubie;
+        //    }
+        //    // Mirror the cluster STRUCTURE by StartIndex: membership is geometry (identical for this N/SIZE), but
+        //    // the refs must point at THIS copy's cubies (Cubies is indexed by StartIndex). No SEARCH target is
+        //    // copied here -- that belongs to a TRubikSolver (a solver copy ctor when Solutions needs it).
+        //    foreach (var srcCluster in src.Orbits)
+        //    {
+        //        var cluster = new TOrbit();
+        //        foreach (var cubie in srcCluster.Cubies)
+        //            cluster.Cubies.Add(Cubies[cubie.HomeIndex]);
+        //        Orbits.Add(cluster);
+        //    }
+        //}
 
         public string Code
         {
@@ -165,7 +164,7 @@ namespace RubikCube
             var plane = TAffine.Planes[move.Plane];
             var rot = TCubie.SetAngle(move.Angle);
             foreach (var cubie in Cubies)
-                if (cubie.GetPos(move.Axis) == move.Slice)
+                if (cubie.GetSliceIndex(move.Axis) == move.Slice)
                     cubie.Rotate(plane, rot);
         }
 
@@ -394,54 +393,18 @@ namespace RubikCube
         }
 #endif
 
-        // Geometry: every move that turns a layer TOUCHING the given cubie's cluster (the orbit's coord values +
-        // mirrors span the cluster's slices). Parameterized by a cubie so callers pass their own (solver target,
-        // shuffle, cluster menus, greedy-diversity) -- the cube itself has no "active cubie".
-        public List<int> GetClusterMoves(TCubie cubie)
-        {
-            var pos = cubie.Position;
-
-            // slice'y dotykane przez KT�RYKOLWIEK kubik aktywnego klastra: klaster to orbita
-            // (permutacje osi + odbicia) aktywnego kubika, wi�c jego warto�ci wsp�rz�dnych + lustra
-            // daj� ca�y zakres slice'�w klastra.
-            // Podw�jny zapis do tej samej kom�rki jest bezpieczny (m.in. �rodek przy nieparzystym SIZE).
-            var validSlices = new bool[Size];
-            for (int coord = 0; coord < TAffine.N; coord++)
-            {
-                validSlices[pos[coord]] = true;
-                validSlices[Size - 1 - pos[coord]] = true;
-            }
-            var clusterMoves = new List<int>();
-            var move = new TMove();
-            for (move.Slice = 0; move.Slice < Size; move.Slice++)
-            {
-                if (!validSlices[move.Slice]) continue;
-                for (move.Plane = 0; move.Plane < TAffine.Planes.Length; move.Plane++)
-                {
-                    var planeAxes = TAffine.Planes[move.Plane];
-                    for (move.Axis = 0; move.Axis < TAffine.N; move.Axis++)
-                    {
-                        if (move.Axis == planeAxes[0] || move.Axis == planeAxes[1]) continue;
-                        for (move.Angle = 1; move.Angle < 4; move.Angle++)
-                            clusterMoves.Add(move.Encode());
-                    }
-                }
-            }
-            return clusterMoves;
-        }
-
         // Scrambles the cube with a reliable number of random cluster-moves — enough that the result is
         // indistinguishable from a uniformly random reachable state. The move count is an internal detail;
         // callers just ask for "a scramble", not a specific dose.
         public void Scramble()
         {
-            const int movesPerCubie = 200;   // empirically enough for a well-mixed cube; tune here only
+            const int movesPerCubie = 2;   // empirically enough for a well-mixed cube; tune here only
             var rnd = TChromosome.Rnd;
-            for (int i = 0; i < movesPerCubie * Cubies.Length; i++)
+            for (int i = 0; i < movesPerCubie * Cubies.Length + 1; i++)
             {
                 var cubie = Cubies[rnd.Next(Cubies.Length)];
-                var all = GetClusterMoves(cubie);
-                Turn(TMove.Decode(all[rnd.Next(all.Count)]));
+                var moves = cubie.Orbit.Moves;
+                Turn(TMove.Decode(moves[rnd.Next(moves.Count)]));
             }
         }
 

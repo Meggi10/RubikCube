@@ -19,9 +19,18 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="OpenGL.old.cs" />
+    <Compile Remove="TSpaceForm.cs" />
+    <Compile Remove="TSpaceForm.Designer.cs" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Remove="TSpaceForm.resx" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Remove="kostka_n_wymiarowa.pdf" />
     <None Remove="Resources\Evaluate.glsl.old.c" />
+    <None Remove="Resources\EvaluateMacro.glsl" />
+    <None Remove="Resources\Init.glsl.old" />
+    <None Remove="Resources\SeedMoves.glsl" />
     <None Remove="Resources\Wall_Stone_018_basecolor.jpg" />
     <None Remove="Resources\Wall_Stone_018_normal.png" />
     <None Remove="Resources\Wall_Stone_018_roughness.png" />
@@ -29,10 +38,8 @@
     <None Remove="Resources\Arrow.png" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Resources\EvaluateMacro.glsl" />
     <EmbeddedResource Include="Resources\Evaluate.glsl" />
     <EmbeddedResource Include="Resources\Init.glsl" />
-    <EmbeddedResource Include="Resources\SeedMoves.glsl" />
     <EmbeddedResource Include="Resources\SelCrossover.glsl" />
     <EmbeddedResource Include="Resources\Setup.glsl" />
     <EmbeddedResource Include="Resources\Sort.glsl" />
@@ -48,7 +55,6 @@
     <EmbeddedResource Include="Resources\Arrow.png" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
     <PackageReference Include="System.Data.DataSetExtensions" Version="4.5.0" />
     <PackageReference Include="WinForms.DataVisualization" Version="1.10.2" />
   </ItemGroup>

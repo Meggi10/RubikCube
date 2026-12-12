@@ -46,7 +46,7 @@ void main()
 
         // 2a. CUBE ROTATION: all threads transform the shared memory in parallel
         for (uint cubieID = tid; cubieID < CUBIES_COUNT; cubieID += gl_WorkGroupSize.x)
-            local_cubies[cubieID] = TurnSingleCubie(local_cubies[cubieID], cubieID, move);
+            local_cubies[cubieID] = TurnSingleCubie(cubieID, local_cubies[cubieID], move);
         barrier(); // Wait for the rotation to finish before evaluating the state
 
         // 2b. PARALLEL EVALUATION: each thread computes its error contribution
@@ -107,6 +107,6 @@ void main()
     if (tid == 0) {
         Population[specimenID].Fitness = floatBitsToUint(specimen_best_fitness);
         Population[specimenID].MovesCount = specimen_best_moves_count;
-        Population[specimenID].Structure = 0u;            // Macro has no coherence decomposition -> "unknown"
+        for (uint _i = 0u; _i < STRUCTURE_WORDS; _i++) Population[specimenID].Structure[_i] = 0u; // Macro has no coherence decomposition -> "unknown"
     }
 }

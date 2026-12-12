@@ -70,7 +70,7 @@ namespace RubikCube
                 DetachSlice();
             ActiveSlice = new TShape();
             foreach (var cubie in Cube.Cubies)
-                if (cubie.GetPos(move.Axis) == move.Slice)
+                if (cubie.GetSliceIndex(move.Axis) == move.Slice)
                     cubie.Parent = ActiveSlice;
             ActiveSlice.Parent = Cube;
         }

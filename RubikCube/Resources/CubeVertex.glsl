@@ -4,9 +4,9 @@
 // gl_VertexID; the per-instance ND world transform (M column-major + Origin + alpha) is pulled
 // from another SSBO by (gl_InstanceID + uInstanceBase). Projection = orthographic (drop coords >= 3).
 #include "Variables.glsl"
-layout(std430, binding = 8)  buffer Pos    { float basePos[]; };    // N floats per base vertex
-layout(std430, binding = 9)  buffer Xforms { float world[];   };    // (N*N + N + 1) floats per instance: M, Origin, alpha
-layout(std430, binding = 11) buffer Mats   { vec4 materials[]; };   // per base face: rgb = specular, w = shininess
+layout(std430, binding = 7)  buffer Pos    { float basePos[]; };    // N floats per base vertex
+layout(std430, binding = 8)  buffer Xforms { float world[];   };    // (N*N + N + 1) floats per instance: M, Origin, alpha
+layout(std430, binding = 10) buffer Mats   { vec4 materials[]; };   // per base face: rgb = specular, w = shininess
 
 // Instances are packed opaque-first then transparent; each pass draws its slice via this base offset
 // added to gl_InstanceID (avoids a base-instance draw call, which is not loaded).

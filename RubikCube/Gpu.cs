@@ -16,10 +16,14 @@ namespace RubikCube
     {
         public static uint InitProgram, EvaluateProgram, SortProgram, SelCrossoverProgram, SeedMovesProgram;
         public static Ssbo Population, Children;   // parents (binding 0) / crossover output (binding 1); ping-ponged in ExecuteGA
-        public static Ssbo ClusterBuffer, FreeMovesBuffer, SolvedPosBuffer, ActivePosBuffer, PlanesBuffer, SeedMovesBuffer;
+        public static Ssbo ActiveTransformsBuffer, ActiveMovesBuffer, SolvedPosBuffer, ActivePosBuffer, PlanesBuffer, SeedMovesBuffer;
+        public static Ssbo DebugBuffer;
         static string Setup, Variables;
         static int CompiledN, CompiledSize;
         public static int SeedRatio;
+        public static int SeedMode;
+        public static int SeedFast;
+        public static int SeedStride;
         static uint NumSeeds;   // specimens pre-seeded by Init (host- or GPU-built SeedMoves)
         // coherence fine-measure target orientation (the seeds' block D) is no longer stored here; the evaluator
         // should obtain its target via other means if needed.
@@ -40,8 +44,9 @@ namespace RubikCube
         static int cubeIndexCount;
         public static Ssbo PosBuffer, XformBuffer, LightsBuffer, MaterialsBuffer;   // bindings 8 / 9 / 10 / 11, after the GA's 0-7
         static float[] xformScratch;
-        static int MaxLights;        // MAX_LIGHTS define; sizes the Lights UBO array and lightScratch
+        static int MaxLights = 1;        // MAX_LIGHTS define; sizes the Lights UBO array and lightScratch
         static float[] lightScratch;
+        public static uint TargetD;
 
 
         // One-time GPU setup: reserve the buffers, create the program + shader objects (attached but
@@ -49,7 +54,6 @@ namespace RubikCube
         public static void Init()
         {
             Variables = ReadManifestText("Resources.Variables.glsl");
-            Variables = Variables.Replace("#define uint unsigned int", "");
             Setup = ReadManifestText("Resources.Setup.glsl");
 
             // Reserve the buffers once, in binding order (0..7 as declared in Setup.glsl). The
@@ -57,16 +61,16 @@ namespace RubikCube
             Ssbo.ResetBinding();
             Population = new Ssbo();                                // 0
             Children   = new Ssbo();                                // 1
-            ClusterBuffer    = new Ssbo();                           // 2
-            FreeMovesBuffer = new Ssbo();                           // 3
-            SolvedPosBuffer    = new Ssbo();                           // 4
-            ActivePosBuffer    = new Ssbo();                           // 5
+            ActiveTransformsBuffer    = new Ssbo();                 // 2
+            ActiveMovesBuffer = new Ssbo();                         // 3
+            SolvedPosBuffer    = new Ssbo();                        // 4
+            ActivePosBuffer    = new Ssbo();                        // 5
             PlanesBuffer    = new Ssbo(OpenGL.GL_UNIFORM_BUFFER);   // 6  std140 UBO
-            SeedMovesBuffer = new Ssbo();                           // 7  Init seed sequences
-            PosBuffer   = new Ssbo();                               // 8  base ND vertex positions (render)
-            XformBuffer = new Ssbo();                               // 9  per-instance ND world matrices (render)
-            LightsBuffer = new Ssbo(OpenGL.GL_UNIFORM_BUFFER);      // 10 std140 scene lights UBO (render)
-            MaterialsBuffer = new Ssbo();                           // 11 per-face material (specular + shininess)
+            PosBuffer   = new Ssbo();                               // 7  base ND vertex positions (render)
+            XformBuffer = new Ssbo();                               // 8  per-instance ND world matrices (render)
+            LightsBuffer = new Ssbo(OpenGL.GL_UNIFORM_BUFFER);      // 9 std140 scene lights UBO (render)
+            MaterialsBuffer = new Ssbo();                           // 10 per-face material (specular + shininess)
+            DebugBuffer = new Ssbo();                               // 11 debug buffer
 
             // Create the program + shader objects once and attach them. BuildShaders only (re)sources,
             // compiles and links these same objects, so nothing is ever created or deleted again.
@@ -93,7 +97,7 @@ namespace RubikCube
             roughTex   = LoadTexture("Resources.Wall_Stone_018_roughness.png");        // -> per-texel shininess
             aoTex      = LoadTexture("Resources.Wall_Stone_018_ambientOcclusion.jpg"); // -> ambient occlusion
 
-            BuildShaders();
+            //BuildShaders();
         }
 
         // Loads an embedded image into a mipmapped, repeat-wrapped RGBA8 texture and returns its id.
@@ -124,20 +128,9 @@ namespace RubikCube
 
         static int GetDefineValue(string defineName)
         {
-            // Require a whitespace boundary after the name so "N" does not also match "N_SOMETHING".
-            string targetToken = "#define " + defineName + " ";
-            using var reader = new StringReader(Variables);
-            string line;
-            while ((line = reader.ReadLine()) != null)
-            {
-                line = line.Trim();
-                if (line.StartsWith(targetToken, StringComparison.Ordinal))
-                {
-                    string valuePart = line.Substring(targetToken.Length).Trim();
-                    if (int.TryParse(valuePart, out int result))
-                        return result;
-                }
-            }
+            var valueStr = TryGetDefine(defineName);
+            if (int.TryParse(valueStr, out int result))
+                return result;
             return -1;
         }
 
@@ -146,7 +139,7 @@ namespace RubikCube
         // experiment's setting ONLY while its define exists and silently stop once it is removed (no compile-time
         // reference to a define that may be deleted).
         public static string TryGetDefine(string defineName)
-        {
+        { // Require a whitespace boundary after the name so "N" does not also match "N_SOMETHING".
             string targetToken = "#define " + defineName + " ";
             using var reader = new StringReader(Variables);
             string line;
@@ -162,8 +155,6 @@ namespace RubikCube
         static void SetDefineValue(string defineName, int value)
         {
             var oldValue = TryGetDefine(defineName);
-            //if (oldValue == -1)   // no integer define by that name -> nothing to replace (no-op)
-            //    return;
             var defineLine = "#define " + defineName + " ";
             Variables = Variables.Replace(defineLine + oldValue, defineLine + value + "u");
         }
@@ -179,7 +170,6 @@ namespace RubikCube
             if (GetDefineValue("COHERENCE") == value) return;
             SetDefineValue("COHERENCE", value);
             CompileComputeProgram(EvaluateProgram, "Resources.EvaluateMicro.glsl");
-            noOpPenalty = float.NaN;   // recompiled evaluator -> re-measure the no-op baseline on next ScoreCube
         }
 
         // Injects N/SIZE from the current cube as compile-time defines (the shader arrays are sized by
@@ -194,23 +184,29 @@ namespace RubikCube
             SetDefineValue("CUBIES_COUNT", (int)Math.Pow(TRubikCube.Size, TAffine.N));
             SetDefineValue("BITS_PER_ROW", TAffine.BitsPerRow);
             // Coherence scratch is sized by the largest cluster, NOT the whole cube (SIZE-independent, tiny for Macro).
-            SetDefineValue("MAX_CLUSTER", TCluster.MaxSize);
+            SetDefineValue("MAX_ORBIT", TOrbit.MaxSize);
             SetDefineValue("IDENTITY", (int)new TAffine().OrthoPack());
-            TChromosome.GenesLength = GetDefineValue("GENES_COUNT");
-            TGA<TRubikGenome>.PopulationCount = GetDefineValue("POPULATION_COUNT");
+            //TChromosome.GenesLength = GetDefineValue("GENES_COUNT");
+            TChromosome.GenesLength = 30 + 10 * (TAffine.N - 2);// 12 * TAffine.N;//
+            SetDefineValue("GENES_COUNT", TChromosome.GenesLength);
+            //TGA<TRubikGenome>.PopulationCount = GetDefineValue("POPULATION_COUNT");
+            TGA<TRubikGenome>.PopulationCount = 1 << (10 + TAffine.N);
+            SetDefineValue("POPULATION_COUNT", TGA<TRubikGenome>.PopulationCount);
             TGA<TRubikGenome>.GenerationsCount = GetDefineValue("GENERATIONS_COUNT");
             TGA<TRubikGenome>.StallLimit = GetDefineValue("STALL_LIMIT");
             MaxLights = GetDefineValue("MAX_LIGHTS");
             SeedRatio = GetDefineValue("SEED_RATIO");
+            SeedMode = GetDefineValue("SEED_MODE");
+            SeedFast = GetDefineValue("SEED_FAST");
+            SeedStride = 3 * TAffine.N;   // 3 moves per seed (S, Y) -- the shader's SeedMoves[] is sized by this
+            SetDefineValue("SEED_STRIDE", SeedStride);
             CompiledN = TAffine.N;
             CompiledSize = TRubikCube.Size;
-            noOpPenalty = float.NaN;
 
             CompileComputeProgram(InitProgram, "Resources.Init.glsl");
             CompileComputeProgram(EvaluateProgram, "Resources.Evaluate.glsl");
             CompileComputeProgram(SortProgram, "Resources.Sort.glsl");
             CompileComputeProgram(SelCrossoverProgram, "Resources.SelCrossover.glsl");
-            CompileComputeProgram(SeedMovesProgram, "Resources.SeedMoves.glsl");
 
             // Render program (VS+FS) + base mesh - same rebuild path as the GA on N/SIZE change.
             CompileRenderProgram();
@@ -282,11 +278,11 @@ namespace RubikCube
         }
 
         // Size of one Specimen in ints - the SINGLE place that knows the layout, which must match
-        // `struct Specimen` in Setup.glsl: Fitness, MovesCount, Moves[GENES_COUNT], Structure.
-        static int SpecimenInts => TChromosome.GenesLength + 5;   // Fitness, MovesCount, Moves[], Structure, Ladder
+        // `struct Specimen` in Setup.glsl: Fitness, MovesCount, Moves[GENES_COUNT], StructureWords[N], Ladder
+        static int SpecimenInts => TChromosome.GenesLength + 2;   // Fitness, MovesCount, Moves[]
 
-        // Uploads the per-run data into the buffers reserved in Init (0 Population, 1 NewPopulation,
-        // 2 Cubies, 3 FreeMoves, 4 SolvedCubies, 5 ActiveCubies, 6 Planes UBO). Update reuses the same
+        // Uploads the per-run data into the buffers reserved in Init (0 Population, 1 Children,
+        // 2 ActiveTransforms, 3 ActiveMoves, 4 SolvedCubies, 5 ActiveCubies, 6 Planes UBO). Update reuses the same
         // ids/bindings and resizes the store as needed, so there is no buffer churn between GA runs.
         public static void CreateBuffers(TRubikSolver solver)
         {
@@ -296,13 +292,13 @@ namespace RubikCube
             if (CompiledN != TAffine.N || CompiledSize != TRubikCube.Size)
                 BuildShaders();
             var populationSize = TGA<TRubikGenome>.PopulationCount * SpecimenInts * sizeof(int);
-            var cubies = solver.PackCluster();
+            var cubies = solver.ActiveOrbit.Pack();
             // Pad empty index arrays to one element so we never make a zero-size SSBO (unreliable
             // .length() / binding). The countSolved / countActive uniforms gate the loops. The target (active
             // cluster + solved-in-slices) is the SOLVER's, not the cube's; null cluster (solved cube) -> empty.
             var solved = solver.SolvedInSlices.Select(c => c.Id).ToArray();   // break-check only needs Solved the cluster's moves can touch
             if (solved.Length == 0) solved = new int[1];
-            var active = solver.ActiveCluster.Cubies.Select(c => c.Id).ToArray();
+            var active = solver.ActiveOrbit.Cubies.Select(c => c.Id).ToArray();
             //if (active.Length == 0) active = new int[1];
             // std140 array of ivec2: each element is padded to 16 bytes (vec4 alignment).
             var planes = new int[TAffine.Planes.Length * 4];
@@ -314,64 +310,29 @@ namespace RubikCube
 
             Population.Update(populationSize, null);
             Children.Update(populationSize, null);
-            fixed (uint* p = cubies) ClusterBuffer.Update(cubies.Length * sizeof(uint), p);
+            fixed (uint* p = cubies) ActiveTransformsBuffer.Update(cubies.Length * sizeof(uint), p);
             fixed (int* p = solved) SolvedPosBuffer.Update(solved.Length * sizeof(int), p);
             fixed (int* p = active) ActivePosBuffer.Update(active.Length * sizeof(int), p);
             fixed (int* p = planes) PlanesBuffer.Update(planes.Length * sizeof(int), p);
+            fixed (uint* p = new uint[10]) DebugBuffer.Update(sizeof(uint), p);
 
             if (solver.ActiveCubie != null)
             {
-                var moves = solver.ClusterMoves.ToArray();
-                fixed (int* p = moves) FreeMovesBuffer.Update(moves.Length * sizeof(int), p);
+                var moves = solver.ActiveCubie.Orbit.Moves.ToArray();
+                fixed (int* p = moves) ActiveMovesBuffer.Update(moves.Length * sizeof(int), p);
                 // Per-specimen seed sequences for Init: reverse-transform moves that undo active-cluster
                 // cubies. SEED_RATIO % of the population is seeded (rest random); stride = plane count P =
                 // N*(N-1)/2 genes, matching SEED_STRIDE (mixed-Givens seeds can be longer than N-1 moves).
-                if (GpuSeed)
-                    DispatchSeedMoves(solver);          // GPU producer fills SeedMoves (binding 7)
-                else
-                {
-                    var seedMoves = solver.BuildSeedMoves(TGA<TRubikGenome>.PopulationCount, TAffine.Planes.Length,
-                                                        SeedRatio, GetDefineValue("SEED_MODE") != 0,
-                                                        SeedFast(solver.Coherent), out NumSeeds);
-                    fixed (int* p = seedMoves) SeedMovesBuffer.Update(seedMoves.Length * sizeof(int), p);
-                }
+                //if (GpuSeed)
+                //    DispatchSeedMoves(solver);          // GPU producer fills SeedMoves (binding 7)
+                //else
+                //{
+                //    var seedMoves = solver.BuildSeedMoves(TGA<TRubikGenome>.PopulationCount, TAffine.Planes.Length,
+                //                                        SeedRatio, SeedMode != 0,
+                //                                        SeedFast != 0, out NumSeeds);
+                //    fixed (int* p = seedMoves) SeedMovesBuffer.Update(seedMoves.Length * sizeof(int), p);
+                //}
             }
-        }
-
-        // GPU seed producer: dispatch SeedMovesProgram to fill SeedMoves (binding 7) -- one thread per seed does a
-        // random SEATING descent of the active cubie's orientation (Resources/SeedMoves.glsl). Replaces the host
-        // BuildSeedMoves on the GpuSeed path. ClusterCubies(2)/ActivePos(5) are already uploaded and bound; the shader
-        // reads ClusterCubies[activeIndex] and writes SeedMoves[tid*SEED_STRIDE..]. Descent only (target=identity).
-        static void DispatchSeedMoves(TRubikSolver solver)
-        {
-            int stride = TAffine.Planes.Length;                          // = SEED_STRIDE
-            int target = TGA<TRubikGenome>.PopulationCount * SeedRatio / 100;
-            uint startM = solver.SeedStartM(out int targetCubieId, out uint collAxis);
-            if (target <= 0)
-            {
-                NumSeeds = 0;
-                SeedMovesBuffer.Update(stride * sizeof(int), null);      // never a zero-size SSBO
-                return;
-            }
-            NumSeeds = (uint)target;
-            SeedMovesBuffer.Update(target * stride * sizeof(int), null); // allocate; the shader writes it
-            uint timeSeed = (uint)Random.Shared.Next() | (Random.Shared.Next(2) == 0 ? 0x80000000u : 0u);
-            OpenGL.UseProgram(SeedMovesProgram);
-            OpenGL.Uniform1ui(0, timeSeed);                             // TimeSeed
-            OpenGL.Uniform1ui(1, (uint)targetCubieId);                       // activeIndex (rep, for the collateral slice)
-            OpenGL.Uniform1ui(9, startM);                               // startM (relative X to decompose)
-            OpenGL.Uniform1ui(11, collAxis);                           // preferred collateral axis (keep rep's block together)
-            OpenGL.Uniform1ui(6, NumSeeds);                            // numSeeds
-            OpenGL.DispatchCompute((NumSeeds + 63u) / 64u, 1, 1);
-            OpenGL.MemoryBarrier(OpenGL.MemoryBarrierFlags.ShaderStorage);
-            //var seeds = new uint[target * stride];
-            //fixed (uint* pa = seeds)
-            //{
-            //    SeedMovesBuffer.GetBufferData(pa);
-            //}
-            //for (int i = 0; i < seeds.Length; i++)
-            //    if (seeds[i] == 0xAAAAAAAA)
-            //        ;
         }
 
         // On-demand seed-pool telemetry (File menu). Builds the pool TWICE on the SAME cubie -- once fast, once
@@ -392,7 +353,7 @@ namespace RubikCube
             foreach (var fast in new[] { true, false })
             {
                 solver.BuildSeedMoves(TGA<TRubikGenome>.PopulationCount, TAffine.Planes.Length, ratio, mixed, fast, out _);
-                sb.AppendLine($"===== SEED_FAST = {(fast ? 1 : 0)}{(fast == SeedFast(solver.Coherent) ? "   <-- production uses this now" : "")} =====");
+                sb.AppendLine($"===== SEED_FAST = {(fast ? 1 : 0)}{(fast == (solver.Coherent != 0 ? SeedFast != 0 : true) ? "   <-- production uses this now" : "")} =====");
                 sb.AppendLine(solver.LastSeedReport);
             }
             TRubikSolver.Diagnostic = false;
@@ -419,25 +380,19 @@ namespace RubikCube
         // the backtracking pool rescues the long macro/commutator sequences the fast path throws away, and its
         // dedup re-weights the pool toward them (distinct short solutions are few, distinct long ones many).
         // SEED_FAST still gates the descent half, so setting it to 0 means "backtracking in BOTH phases".
-        static bool SeedFast(uint coherent) => GetDefineValue("SEED_FAST") != 0;// && coherent == 0;
+        //static bool SeedFast(uint coherent) => GetDefineValue("SEED_FAST") != 0;// && coherent == 0;
 
-        static float noOpPenalty;   // reset to NaN in BuildShaders (Init + on N/SIZE change) -> measured on first ScoreCube
         public static uint LastScoreStructure;   // piece histogram of the cube ScoreCube just evaluated -- decode with TRubikGenome.DescribeStructure
         public static float LastScoreLadder;       // integer ladder value of that cube -- the coherence accept baseline (read from the GPU, not re-derived)
         public static float ScoreCube(TRubikSolver solver)
         {
-            //var score = EvalZeroSpecimen(solver, out LastScoreStructure, out LastScoreLadder);
-            //if (float.IsNaN(noOpPenalty))
-            //    // solved-cube baseline: a throwaway solver on a fresh (solved) cube -> null target, no seeds; same coherent so Fitness/Score stay comparable
-            //    noOpPenalty = EvalZeroSpecimen(new TRubikSolver(new TRubikCube()) { Coherent = solver.Coherent }, out _, out _);
-            //return score - noOpPenalty;
-            return EvalZeroSpecimen(solver, out LastScoreStructure, out LastScoreLadder);
+            return EvalZeroSpecimen(solver);
         }
 
         // Evaluates ONE all-zero specimen (identity
         // moves) and returns its fitness = the cube's raw score PLUS the no-op penalty (a zero specimen
         // never changes the active cluster, so the penalty always fires).
-        static float EvalZeroSpecimen(TRubikSolver solver, out uint structure, out float ladder)
+        static float EvalZeroSpecimen(TRubikSolver solver)
         {
             CreateBuffers(solver);
             //var micro = TRubikCube.MaxClusterSize <= 82;   // UNIFIED Micro holds only the LARGEST CLUSTER now (not the whole cube), so gate on MaxClusterSize, not Cubies.Length -> big cubes (6^3: MaxClusterSize~24) run the coherence eval on Micro. Still admits 3^4/4^3 (clusters ~32/24).
@@ -446,34 +401,33 @@ namespace RubikCube
             fixed (int* p = spec) Population.Update(spec.Length * sizeof(int), p);
             OpenGL.UseProgram(EvaluateProgram);
             OpenGL.Uniform1ui(4, (uint)solver.SolvedInSlices.Count);
-            OpenGL.Uniform1ui(5, (uint)(solver.ActiveCluster?.Cubies.Count ?? 0));
-            OpenGL.Uniform1ui(7, TRubikSolver.Floor);   // latch threshold + endgame normalizer base -- MUST match the GA's
-            OpenGL.Uniform1ui(8, solver.Coherent);      // MUST match the GA's latch, or Score and Fitness differ
+            OpenGL.Uniform1ui(5, (uint)(solver.ActiveOrbit?.Cubies.Count ?? 0));
+            //OpenGL.Uniform1ui(7, TRubikSolver.Floor);   // latch threshold + endgame normalizer base -- MUST match the GA's
+            //OpenGL.Uniform1ui(8, solver.Coherent);      // MUST match the GA's latch, or Score and Fitness differ
             //OpenGL.Uniform1ui(13, TargetD);             // coherence fine-measure target orientation (the seeds' block D)
             OpenGL.BindBufferBase(Population.Type, 0, Population.Id);
             OpenGL.DispatchCompute(1, 1, 1);                        // one specimen: 1 thread (micro) / 1 block (macro)
             OpenGL.MemoryBarrier(OpenGL.MemoryBarrierFlags.ShaderStorage);
             var result = new int[SpecimenInts];                    // read the WHOLE specimen so we can also grab Structure
             OpenGL.BindBuffer(Population.Type, Population.Id);
+
             fixed (int* rp = result)
                 OpenGL.GetBufferSubData(Population.Type, 0, SpecimenInts * sizeof(int), rp);
-            structure = (uint)result[TChromosome.GenesLength + 2];            // Structure, then Ladder are the last two ints (see Setup: Fitness, MovesCount, Moves[], Structure, Ladder)
-            ladder = BitConverter.Int32BitsToSingle(result[TChromosome.GenesLength + 3]);
             return BitConverter.Int32BitsToSingle(result[0]);
         }
 
-        // Runs the genetic algorithm on the GPU for the current cube (TRubikGenome.RubikCube /
-        // TRubikGenome.FreeMoves) and returns the best specimen found.
+        // Runs the genetic algorithm on the GPU for the current cube and returns the best specimen found.
         public static TRubikGenome ExecuteGA(TRubikSolver solver, out int gens)
         {
             var populationCount = (uint)TGA<TRubikGenome>.PopulationCount;
+            NumSeeds = (uint)(populationCount * SeedRatio / 100);
             //var micro = TRubikCube.MaxClusterSize <= 82;   // UNIFIED Micro holds only the LARGEST CLUSTER now (not the whole cube), so gate on MaxClusterSize, not Cubies.Length -> big cubes (6^3: MaxClusterSize~24) run the coherence eval on Micro. Still admits 3^4/4^3 (clusters ~32/24).
             //var evalProgram = micro ? EvaluateProgram : EvaluateMacroProgram;
 
             // Create + upload all buffers for this run (population, packed cube, free moves, indices, planes).
             CreateBuffers(solver);
             var solvedCount = (uint)solver.SolvedInSlices.Count;
-            var activeCount = (uint)solver.ActiveCluster.Cubies.Count;
+            var activeCount = (uint)solver.ActiveOrbit.Cubies.Count;
 
             // Dispatch dims. Init/SelCrossover: 1 thread per specimen (blocks of 64).
             // Evaluate: micro = 1 thread/specimen; macro = 1 block (256 threads) per specimen.
@@ -493,6 +447,18 @@ namespace RubikCube
                 Population.Bind();
                 OpenGL.Uniform1ui(0, timeSeed);                 // TimeSeed
                 OpenGL.Uniform1ui(6, NumSeeds);                 // numSeeds
+                OpenGL.Uniform1ui(1, (uint)solver.ActiveCubie.Id);
+                OpenGL.Uniform1ui(9, solver.ActiveCubie.Transform.OrthoPack());
+                var partner = solver.ActiveCubie;
+                foreach (var cubie in solver.ActiveOrbit.Cubies)
+                    if (cubie != solver.ActiveCubie && cubie.IsScrambled)
+                    {
+                        partner = cubie;
+                        break;
+                    }
+                solver.Partner = partner;
+                OpenGL.Uniform1ui(10, (uint)partner.Id);                                // realM (the rep's real orientation)
+                OpenGL.Uniform1ui(11, partner.Transform.OrthoPack());
                 OpenGL.DispatchCompute(genGroups, 1, 1);
                 OpenGL.MemoryBarrier(OpenGL.MemoryBarrierFlags.ShaderStorage);
 
@@ -534,6 +500,12 @@ namespace RubikCube
                     var fitness = BitConverter.UInt32BitsToSingle((uint)bestBuffer[0]);
                     if (fitness < best.Fitness)
                     {
+                        OpenGL.BindBuffer(DebugBuffer.Type, DebugBuffer.Id);
+                        int[] debug = new int[10];
+                        fixed (int* debugPtr = debug)
+                            OpenGL.GetBufferSubData(DebugBuffer.Type, 0, 1, debugPtr);
+                        if (debug[0] == 2)
+                            Console.WriteLine($"GA: generation {generationNo} new best {fitness} (ladder {debug[0]})");
                         best.ReadBuffer(bestBuffer);
                         if (best.Fitness < solver.Score)
                             break;
@@ -543,7 +515,7 @@ namespace RubikCube
                     OpenGL.UseProgram(SelCrossoverProgram);
                     OpenGL.BindBufferBase(parent.Type, 0, parent.Id);
                     OpenGL.BindBufferBase(child.Type, 1, child.Id);
-                    OpenGL.Uniform1ui(0, timeSeed++);           // TimeSeed
+                    OpenGL.Uniform1ui(0, ++timeSeed);           // TimeSeed
                     OpenGL.Uniform1ui(6, NumSeeds);             // numSeeds
                     OpenGL.DispatchCompute(genGroups, 1, 1);
                     OpenGL.MemoryBarrier(OpenGL.MemoryBarrierFlags.ShaderStorage);
@@ -573,7 +545,7 @@ namespace RubikCube
         // positions -> PosBuffer (vertex-pulled), interleaved uv+color -> VAO, triangulated quads -> EBO.
         static void BuildCubeMesh()
         {
-            TCubie.Cube = TShape.CreateHyperCube();
+            //TCubie.Cube = TCubie.CreateHyperCube();
             var mesh = TCubie.Cube;
             int n = TAffine.N;
             int faceCount = mesh.Materials.Count;      // one material per quad face

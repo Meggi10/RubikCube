@@ -164,12 +164,12 @@ namespace RubikCube
             var clusterSize = new Dictionary<int, int>();
             foreach (var cubie in cube.Cubies)
             {
-                clusterSize.TryGetValue(cubie.ClusterIndex, out var c);
-                clusterSize[cubie.ClusterIndex] = c + 1;
+                clusterSize.TryGetValue(cubie.Orbit.Index, out var c);
+                clusterSize[cubie.Orbit.Index] = c + 1;
             }
             int targetIndex = -1;
             foreach (var cubie in cube.Cubies)
-                if (clusterSize[cubie.ClusterIndex] == orientCount) { targetIndex = cubie.StartIndex; break; }
+                if (clusterSize[cubie.Orbit.Index] == orientCount) { targetIndex = cubie.HomeIndex; break; }
             if (targetIndex < 0)
                 return $"No full-orientation cluster (size {orientCount}) at Size = {TRubikCube.Size}. For N = {n} set Size >= {2 * (n - 1)} (even, e.g. {2 * (n - 1)}; odd needs {2 * n - 1}), then retry.";
             var tgt = cube.Cubies[targetIndex];
@@ -206,7 +206,7 @@ namespace RubikCube
                     foreach (var code in man.Split(' '))
                     {
                         var mv = TMove.Decode(int.Parse(code));
-                        mv.Slice = tgt.GetPos(mv.Axis);                   // real slice: the target's current layer
+                        mv.Slice = tgt.GetSliceIndex(mv.Axis);                   // real slice: the target's current layer
                         cube.Turn(mv);
                         applied.Add(mv);
                     }
@@ -261,7 +261,7 @@ namespace RubikCube
         {
             var sb = new StringBuilder();
             foreach (var c in cube.Cubies)
-                sb.Append(c.Index).Append(':').Append(c.Transform.OrthoPack()).Append(';');
+                sb.Append(c.PositionIndex).Append(':').Append(c.Transform.OrthoPack()).Append(';');
             return sb.ToString();
         }
 
@@ -283,7 +283,7 @@ namespace RubikCube
             var exampleByCluster = new Dictionary<int, TCubie>();
             foreach (var cubie in cube.Cubies)
             {
-                int ci = cubie.ClusterIndex;
+                int ci = cubie.Orbit.Index;
                 if (!sizeByCluster.ContainsKey(ci)) { sizeByCluster[ci] = 0; exampleByCluster[ci] = cubie; }
                 sizeByCluster[ci]++;
             }
@@ -306,7 +306,7 @@ namespace RubikCube
                     if (kv.Value == orientCount)
                     {
                         var c = exampleByCluster[kv.Key];
-                        sb.AppendLine($"    clusterIndex {kv.Key}   example StartIndex {c.StartIndex}   coords ({string.Join(",", c.Position)})");
+                        sb.AppendLine($"    clusterIndex {kv.Key}   example StartIndex {c.HomeIndex}   coords ({string.Join(",", c.Position)})");
                     }
             }
             sb.AppendLine();
@@ -327,51 +327,51 @@ namespace RubikCube
         // magnitudes need Size >= 2N (even) / 2N+1 (odd), so the bug is DORMANT below that and REAL at/above it.
         // Run on a small safe cube (all "1 orbit") and a large one (e.g. 6^3 / 7^3, expect the {distinct} classes
         // to show "2 orbits  <-- MERGED"). O(orbit * moves * replay) -- a one-off diagnostic, fine up to ~7^3/8^4.
-        public static string VerifyClusterOrbits()
-        {
-            int n = TAffine.N, size = TRubikCube.Size;
-            var baseCube = new TRubikCube();
-            var byCluster = new Dictionary<int, List<int>>();            // metric clusterIndex -> cubie array slots
-            for (int slot = 0; slot < baseCube.Cubies.Length; slot++)
-            {
-                int ci = baseCube.Cubies[slot].ClusterIndex;
-                if (!byCluster.TryGetValue(ci, out var l)) { l = new List<int>(); byCluster[ci] = l; }
-                l.Add(slot);
-            }
+        //public static string VerifyClusterOrbits()
+        //{
+        //    int n = TAffine.N, size = TRubikCube.Size;
+        //    var baseCube = new TRubikCube();
+        //    var byCluster = new Dictionary<int, List<int>>();            // metric clusterIndex -> cubie array slots
+        //    for (int slot = 0; slot < baseCube.Cubies.Length; slot++)
+        //    {
+        //        int ci = baseCube.Cubies[slot].OrbitId;
+        //        if (!byCluster.TryGetValue(ci, out var l)) { l = new List<int>(); byCluster[ci] = l; }
+        //        l.Add(slot);
+        //    }
 
-            var sb = new StringBuilder();
-            sb.AppendLine($"Cluster-orbit verification  (N = {n}, Size = {size})");
-            sb.AppendLine("  metric cluster = sorted |coord| multiset;  true orbit = BFS under real Turn moves.");
-            sb.AppendLine("  a metric cluster that splits into >1 orbit is WRONGLY MERGED by the metric.");
-            sb.AppendLine();
+        //    var sb = new StringBuilder();
+        //    sb.AppendLine($"Cluster-orbit verification  (N = {n}, Size = {size})");
+        //    sb.AppendLine("  metric cluster = sorted |coord| multiset;  true orbit = BFS under real Turn moves.");
+        //    sb.AppendLine("  a metric cluster that splits into >1 orbit is WRONGLY MERGED by the metric.");
+        //    sb.AppendLine();
 
-            int mergedClusters = 0, mergedCubies = 0;
-            foreach (var kv in byCluster.OrderBy(k => k.Key))
-            {
-                var memberKey = new Dictionary<string, int>();          // solved-position key -> slot
-                foreach (var slot in kv.Value) memberKey[PosKey(baseCube.Cubies[slot].Position)] = slot;
-                var uncovered = new HashSet<string>(memberKey.Keys);
-                var orbitSizes = new List<int>();
-                while (uncovered.Count > 0)
-                {
-                    int startSlot = memberKey[uncovered.First()];
-                    var orbit = OrbitOf(startSlot);                     // set of position keys reachable by moves
-                    int inThisCluster = 0;
-                    foreach (var pk in orbit) if (uncovered.Remove(pk)) inThisCluster++;
-                    orbitSizes.Add(inThisCluster);
-                }
-                bool merged = orbitSizes.Count > 1;
-                if (merged) { mergedClusters++; mergedCubies += kv.Value.Count; }
-                // only print the interesting ones in full; summarise sizes
-                sb.AppendLine($"  cluster {kv.Key,4}: metric size {kv.Value.Count,4} -> {orbitSizes.Count} orbit(s) " +
-                              $"{{{string.Join(",", orbitSizes)}}}" + (merged ? "   <-- MERGED" : ""));
-            }
-            sb.AppendLine();
-            sb.AppendLine(mergedClusters == 0
-                ? "  RESULT: every metric cluster is a single true orbit -> metric CORRECT at this size."
-                : $"  RESULT: {mergedClusters} cluster(s) merged (covering {mergedCubies} cubies) -> metric WRONG at this size.");
-            return sb.ToString();
-        }
+        //    int mergedClusters = 0, mergedCubies = 0;
+        //    foreach (var kv in byCluster.OrderBy(k => k.Key))
+        //    {
+        //        var memberKey = new Dictionary<string, int>();          // solved-position key -> slot
+        //        foreach (var slot in kv.Value) memberKey[PosKey(baseCube.Cubies[slot].Position)] = slot;
+        //        var uncovered = new HashSet<string>(memberKey.Keys);
+        //        var orbitSizes = new List<int>();
+        //        while (uncovered.Count > 0)
+        //        {
+        //            int startSlot = memberKey[uncovered.First()];
+        //            var orbit = OrbitOf(startSlot);                     // set of position keys reachable by moves
+        //            int inThisCluster = 0;
+        //            foreach (var pk in orbit) if (uncovered.Remove(pk)) inThisCluster++;
+        //            orbitSizes.Add(inThisCluster);
+        //        }
+        //        bool merged = orbitSizes.Count > 1;
+        //        if (merged) { mergedClusters++; mergedCubies += kv.Value.Count; }
+        //        // only print the interesting ones in full; summarise sizes
+        //        sb.AppendLine($"  cluster {kv.Key,4}: metric size {kv.Value.Count,4} -> {orbitSizes.Count} orbit(s) " +
+        //                      $"{{{string.Join(",", orbitSizes)}}}" + (merged ? "   <-- MERGED" : ""));
+        //    }
+        //    sb.AppendLine();
+        //    sb.AppendLine(mergedClusters == 0
+        //        ? "  RESULT: every metric cluster is a single true orbit -> metric CORRECT at this size."
+        //        : $"  RESULT: {mergedClusters} cluster(s) merged (covering {mergedCubies} cubies) -> metric WRONG at this size.");
+        //    return sb.ToString();
+        //}
 
         static string PosKey(int[] pos) => string.Join(",", pos);
 
@@ -379,37 +379,37 @@ namespace RubikCube
         // group. BFS where each node is a position; expand by replaying the node's move-sequence from a solved cube,
         // then applying every move GetAllMoves lists for the target at that position. Positions are stable identities
         // (Turn rotates Transforms in place, never reorders Cubies), so Cubies[targetSlot] is always the same cubie.
-        static HashSet<string> OrbitOf(int targetSlot)
-        {
-            var visited = new HashSet<string>();
-            var parent = new Dictionary<string, List<int>>();          // position key -> moves from solved
-            var start = new TRubikCube();
-            string sk = PosKey(start.Cubies[targetSlot].Position);
-            visited.Add(sk); parent[sk] = new List<int>();
-            var queue = new Queue<string>();
-            queue.Enqueue(sk);
-            while (queue.Count > 0)
-            {
-                var pk = queue.Dequeue();
-                var seq = parent[pk];
-                var cube = new TRubikCube();
-                foreach (var code in seq) cube.Turn(TMove.Decode(code));
-                foreach (var code in cube.GetClusterMoves(cube.Cubies[targetSlot]))
-                {
-                    var cube2 = new TRubikCube();
-                    foreach (var c in seq) cube2.Turn(TMove.Decode(c));
-                    cube2.Turn(TMove.Decode(code));
-                    var np = PosKey(cube2.Cubies[targetSlot].Position);
-                    if (visited.Add(np))
-                    {
-                        var next = new List<int>(seq) { code };
-                        parent[np] = next;
-                        queue.Enqueue(np);
-                    }
-                }
-            }
-            return visited;
-        }
+        //static HashSet<string> OrbitOf(int targetSlot)
+        //{
+        //    var visited = new HashSet<string>();
+        //    var parent = new Dictionary<string, List<int>>();          // position key -> moves from solved
+        //    var start = new TRubikCube();
+        //    string sk = PosKey(start.Cubies[targetSlot].Position);
+        //    visited.Add(sk); parent[sk] = new List<int>();
+        //    var queue = new Queue<string>();
+        //    queue.Enqueue(sk);
+        //    while (queue.Count > 0)
+        //    {
+        //        var pk = queue.Dequeue();
+        //        var seq = parent[pk];
+        //        var cube = new TRubikCube();
+        //        foreach (var code in seq) cube.Turn(TMove.Decode(code));
+        //        foreach (var code in cube.GetOrbitMoves(cube.Cubies[targetSlot]))
+        //        {
+        //            var cube2 = new TRubikCube();
+        //            foreach (var c in seq) cube2.Turn(TMove.Decode(c));
+        //            cube2.Turn(TMove.Decode(code));
+        //            var np = PosKey(cube2.Cubies[targetSlot].Position);
+        //            if (visited.Add(np))
+        //            {
+        //                var next = new List<int>(seq) { code };
+        //                parent[np] = next;
+        //                queue.Enqueue(np);
+        //            }
+        //        }
+        //    }
+        //    return visited;
+        //}
 
         // All reachable cubie orientations, generated by closing the identity under every quarter-turn.
         // Convention-safe: the same Rotate that Turn uses, keyed by the packed signed-permutation (OrthoPack).

@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using TGL;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Rebar;
 
 namespace RubikCube
 {
@@ -19,7 +18,7 @@ namespace RubikCube
         // Coherence LATCH THRESHOLD + endgame NORMALIZER base (uploaded to GPU uniform 7). Shared config, never
         // mutated (a search knob, not GPU state): the latch flips Coherent 0->1 when the residual reaches it, and
         // the coherence factor normalizes by Floor*N. Read by name (TRubikSolver.Floor) from Gpu and the batch report.
-        public static uint Floor = 4;
+        public static uint Floor;
 
         public float Score;            // fitness of the currently ACCEPTED config -- the accept-test baseline
         public uint Coherent;          // coherence LATCH (per-solve): 0 = count-peel descent, 1 = endgame coherence. Passed into every GPU call so the GA and ScoreCube use the same value. Reset to 0 per cluster in NextCluster.
@@ -29,8 +28,25 @@ namespace RubikCube
         public int IterationsCount;    // total GA generations across this solve (accumulated by ExecuteGA)
         int Stall;                     // consecutive non-improving GA runs -- the sideways/latch timer
         // THE TARGET -- what this solve is working on (was on the cube; a cube has no active cubie).
+        public TCubie Partner;
         public TCubie ActiveCubie;                             // the cubie the current GA run is trying to solve
-        public TCluster ActiveCluster;                         // its cluster (a reference into Cube.Clusters)
+        TOrbit activeOrbit;
+        public TOrbit ActiveOrbit                         // its cluster (a reference into Cube.Clusters)
+        {
+            get {  return activeOrbit; }
+            set
+            {
+                activeOrbit = value;
+                if (activeOrbit != null)
+                {
+                    ActiveCubie = activeOrbit.Cubies[0];
+                    activeOrbit.ScrambledCount = -1;
+                    ComputeSolvedInSlices();
+                    Score = Gpu.ScoreCube(this);
+                    activeOrbit.Check();
+                }
+            }
+        }
         public List<TCubie> SolvedCubies = new List<TCubie>(); // clusters solved so far this solve
         public List<TCubie> SolvedInSlices = new List<TCubie>();// Solved cubies the active cluster's moves can TOUCH (the only ones the GPU break-check must replay); computed once per cluster
         // Accumulated GA COMPUTE time (GPU work + orchestration) across all GetNextMoves steps of this
@@ -46,30 +62,17 @@ namespace RubikCube
         public TRubikSolver(TRubikCube cube)
         {
             Cube = cube;
-            ActiveCluster = Cube.Clusters[0];
-        }
-
-        // Packs cluster's cubie orientation (from its Transform) into the shader's uint format: per row
-        // r the field is (col << 1) | sign, where col is the single non-zero entry of that
-        // row and sign is its sign. Identity row r -> field r << 1, so a solved cubie packs to the identity
-        // value and cubieL1 == 0. Axis numbering matches the CPU (row/col = CPU axes), consistent with
-        // getStartCoordinate after the axis-order fix.
-        public uint[] PackCluster()
-        {
-            var packed = new uint[ActiveCluster.Cubies.Count];
-            for (int id = 0; id < ActiveCluster.Cubies.Count; id++)
-                packed[id] = ActiveCluster.Cubies[id].Transform.OrthoPack();
-            return packed;
+            Floor = 2;
         }
 
         public int TotalScrambled
         {
             get
             {
-                var scrambled = 0;
-                foreach (var cubie in Cube.Cubies)
-                    if (cubie.State != 0) scrambled++;
-                return scrambled;
+                //var scrambled = Cube.Cubies.Length - SolvedCubies.Count;
+                //foreach (var cubie in ActiveCluster.Cubies)
+                //    if (cubie.IsScrambled) scrambled++;
+                return Cube.Cubies.Length - (SolvedCubies.Count + ActiveOrbit.Cubies.Count) + ActiveOrbit.ScrambledCount;
             }
         }
 
@@ -78,7 +81,7 @@ namespace RubikCube
             double nowMs = ComputeTime.Elapsed.TotalMilliseconds;
             double stepMs = nowMs - lastTrajectoryMs;
             lastTrajectoryMs = nowMs;
-            Trajectory.Add($"{IterationsCount}\t{ActiveCluster.ScrambledCount}\t{TRubikGenome.DescribeStructure(Best.Structure, TAffine.N)}\t{Best.Fitness:F4}\t{Score:F4}\t{lastMovesApplied}\t{stepMs:F1}");
+            Trajectory.Add($"{IterationsCount}\t{ActiveOrbit.ScrambledCount}\t{Best.Fitness:F4}\t{Score:F4}\t{lastMovesApplied}\t{stepMs:F1}");
         }
 
         // ONE GA decision step -- Runs in BOTH phases
@@ -99,13 +102,26 @@ namespace RubikCube
             // cluster just completed (Score==0), CountScrambled() correctly returns 0 with no special case.
             if (TrackTrajectory && Best != null)
                 LogStep();
-            if (Score == 0)                            // current cluster solved -> advance
-                NextCluster();
-            if (ActiveCubie == null) // whole cube solved
+            while (Score == 0)  // advance until the next cluster with a non-zero residual (skip solved clusters)
             {
-                Best = null;
-                ComputeTime.Stop();
-                return moves;
+                //NextCluster();
+                //Gpu.GpuSeed = true;
+                Coherent = 0;        // new cluster -> descent
+                if (ActiveOrbit == null)
+                    ActiveOrbit = Cube.Orbits[0];
+                else if (ActiveOrbit.Index < Cube.Orbits.Count - 1)
+                {
+                    SolvedCubies.AddRange(ActiveOrbit.Cubies);
+                    ActiveOrbit = Cube.Orbits[ActiveOrbit.Index + 1];
+                }
+                else // whole cube solved
+                {
+                    SolvedCubies.Clear();
+                    ActiveOrbit = null;
+                    //Best = null;
+                    ComputeTime.Stop();
+                    return moves;
+                }
             }
             // COHERENCE LATCH (no walk). Two phases: during the DESCENT coherence is OFF, so the evaluator is the
             // bare count and the peel drives the residual down fast; once the active cluster's residual reaches the
@@ -116,26 +132,50 @@ namespace RubikCube
             // switch metrics (count -> factor), so Score (the accept-test reference) is re-measured once, at the
             // flip. Reset to descent (coherence OFF, floor 4) per cluster in NextCluster. Called after the moves
             // are applied, when the cube IS the state just reached.
-            //if (Coherent == 0 && ActiveCluster.ScrambledCount <= (int)Floor) // && Stall > (int)Floor)
-            //{
-            //    Coherent = 1;
-            //    //Gpu.SeedRatio = 90;
-            //    Score = Gpu.ScoreCube(this);
-            //    ScoreLadder = Gpu.LastScoreLadder;
-            //    Stall = 0;
-            //}
-            // advance target: DETERMINISTIC round-robin --  // the next UNSOLVED cubie of the cluster after the
-            var cluster = ActiveCluster.Cubies;    // current one (wrapping). Cluster order is stable
-            int cur = cluster.IndexOf(ActiveCubie);// (Cubies array order), so successive steps cycle
-            for (int step = 1; step <= cluster.Count; step++)// through all cubies once per pass -- no coupon-
-            {                                                // collector waste of the old random pick, and it
-                var cand = cluster[(cur + step) % cluster.Count];  // pairs exactly with StallLimit = #unsolved.
-                if (cand.State != 0) { ActiveCubie = cand; break; }
+            if (ActiveOrbit.ScrambledCount == (int)Floor) // && Stall > (int)Floor)
+            {
+                //Coherent = 1;
+                //Gpu.SeedRatio = 0;
+                //Floor = 4;
+                //Score = Gpu.ScoreCube(this);
+                //ScoreLadder = Gpu.LastScoreLadder;
+                //Stall = 0;
+                //Gpu.SeedFast = 0;
+                //Gpu.GpuSeed = false;
+                //ActiveOrbit.Restricted = true;
+                //ActiveOrbit.Moves = null;
+                if (ActiveCubie.PositionIndex != ActiveCubie.HomeIndex)
+                    ;
             }
-            TRubikGenome.RubikCube = Cube;
+
+            // advance target: DETERMINISTIC round-robin --  // the next UNSOLVED cubie of the cluster after the
+            var activeCubies = ActiveOrbit.Cubies;    // current one (wrapping). Cluster order is stable
+            //if (Coherent == 1 && (Best.Structure == 2 || Best.Structure == 1))
+            //{
+            //    var scr = new List<TCubie>();
+            //    var states = new List<uint>();
+            //    for (int step = 0; step < activeCubies.Count; step++)// through all cubies once per pass -- no coupon-
+            //    {                                                // collector waste of the old random pick, and it
+            //        var cubie = activeCubies[step];  // pairs exactly with StallLimit = #unsolved.
+            //        if (cubie.IsScrambled) { 
+            //            scr.Add(cubie);
+            //            states.Add(cubie.Transform.OrthoPack());
+            //        }
+            //    }
+            //    ;
+            //}
+
+            int cur = activeCubies.IndexOf(ActiveCubie);// (Cubies array order), so successive steps cycle
+            for (int step = 1; step <= activeCubies.Count; step++)// through all cubies once per pass -- no coupon-
+            {                                                // collector waste of the old random pick, and it
+                var cubie = activeCubies[(cur + step) % activeCubies.Count];  // pairs exactly with StallLimit = #unsolved.
+                if (cubie.IsScrambled) { ActiveCubie = cubie; break; }
+            }
+            //TRubikGenome.RubikCube = Cube;
             var candidate = Gpu.ExecuteGA(this, out int gens);   // fresh GA result; Best (the displayed/accepted state) advances ONLY on accept
-            IterationsCount += gens;               // accumulate here (ExecuteGA reports gens instead of writing us)
-            Stall++;
+            IterationsCount += gens; // accumulate here (ExecuteGA reports gens instead of writing us)
+            if (ActiveOrbit.ScrambledCount <= Floor)
+                Stall++;
             // Accept: DESCENT compares the (fine) peel Fitness; COHERENT compares the STRUCTURE ladder so structurally-
             // equal configs TIE -> sideways fires, which is what escapes a peel LOCAL MINIMUM like the mono-twist (the move
             // mono[28] -> 2-block[20] raises the count but lowers the structure, so the ladder accepts it). Fitness < 1
@@ -145,79 +185,79 @@ namespace RubikCube
             // so a structure-preserving rigid block spin TIES (same Ladder) and is rejected; only a move that improves
             // structure OR merge-readiness strictly lowers it and is taken. STALL is the safety valve: after the limit,
             // allow an equal-Ladder sideways so a flat merge-gradient corridor cannot hard-stall.
-            bool accept = Coherent == 0
-                ? candidate.Fitness < Score || candidate.Fitness == Score && Stall >= TGA<TRubikGenome>.StallLimit
-                : candidate.Ladder <= ScoreLadder;
-                //: candidate.Fitness <= Score;
-                //          || Stall >= TGA<TRubikGenome>.StallLimit && candidate.Ladder == ScoreLadder;
+            //bool accept = Coherent == 0
+            //    ? candidate.Fitness < Score || candidate.Fitness == Score && Stall >= TGA<TRubikGenome>.StallLimit
+            //    : candidate.Ladder <= ScoreLadder;
+            //: candidate.Fitness <= Score;
+            //          || Stall >= TGA<TRubikGenome>.StallLimit && candidate.Ladder == ScoreLadder;
             //if (accept)
-            if (candidate.Fitness <= Score)// || candidate.Fitness == Score && Stall >= TGA<TRubikGenome>.StallLimit)
+            if (candidate.Fitness < Score || candidate.Fitness == Score && Stall > TGA<TRubikGenome>.StallLimit * activeCubies.Count)// || Stall > TGA<TRubikGenome>.StallLimit)//ActiveOrbit.ScrambledCount && candidate.Fitness == Score)//TGA<TRubikGenome>.StallLimit)
             {
                 Best = candidate;   // ACCEPTED -> the displayed/state Best advances (untouched during Stall, so the label no longer flickers to rejected candidates)
                 Best.Correct();
+                if (candidate.Fitness == 0)
+                {
+                    var posA = ActiveCubie.Position;
+                    var QA = ActiveCubie.Transform.OrthoPack();
+                    var posB = Partner.Position;
+                    var QB = Partner.Transform.OrthoPack();
+                    var result = "-----------------------\n";
+                    result += "posA: " + string.Join(", ", ActiveCubie.Position) + "\n";
+                    result += "QA: " + QA.ToString() + "\n";
+                    result += "posB: " + string.Join(", ", Partner.Position) + "\n";
+                    result += "QB: " + QB.ToString() + "\n";
+                    result += "Best moves: " + string.Join(", ", new ArraySegment<float>(Best.Genes, 0, Best.BestMovesCount)) + "\n";
+                    result += "CodeName: " + TRubikGenome.GetMoveCodeNames(Best.Genes.AsSpan(0,Best.BestMovesCount)) + "\n";
+                    result += "Iters: " + IterationsCount.ToString() + "\n";
+                    System.IO.File.AppendAllText(@"C:\temp\genes.txt", result);
+                }
                 for (int i = 0; i < Best.BestMovesCount; i++)
                     moves.Add(TMove.Decode((int)Best.Genes[i]));
                 Stall = 0;
                 Score = Best.Fitness;
-                ScoreLadder = Best.Ladder;   // advance the coherent structure baseline
-                ActiveCluster.ScrambledCount = -1;
+                //ScoreLadder = Best.Ladder;   // advance the coherent structure baseline
+                //if (Coherent == 1 && ScoreLadder > 1)
+                //{
+                //    Floor = 2 * (uint)ScoreLadder;
+                //    Score = Gpu.ScoreCube(this);
+                //}
+                ActiveOrbit.ScrambledCount = -1;
             }
-            else if (Best == null) Best = candidate;   // first run before any accept: keep Best non-null (null == "whole cube solved" to Form1)
+            //else if (Best == null) Best = candidate;   // first run before any accept: keep Best non-null (null == "whole cube solved" to Form1)
             ComputeTime.Stop();
             lastMovesApplied = moves.Count;
             return moves;
         }
 
-        public void NextCluster()
-        {
-            Coherent = 0;        // new cluster -> descent
-            Stall = 0;           // fresh stall counter -> the new cluster's peel starts un-stalled (latch is per-cluster)
-            if (ActiveCubie != null)
-                SolvedCubies.AddRange(ActiveCluster.Cubies);
-            ActiveCubie = null;
-            var minDist = int.MaxValue;
-            foreach (var cubie in Cube.Cubies)
-            {
-                if (cubie.State == 0) continue;
-                if (cubie.ClusterIndex < minDist)
-                {
-                    minDist = cubie.ClusterIndex;
-                    ActiveCubie = cubie;
-                }
-            }
-            if (ActiveCubie == null)
-            {
-                //ActiveCluster = null;
-                SolvedCubies.Clear();
-            }
-            else
-            {
-                ActiveCluster = Cube.Clusters[ActiveCubie.ClusterIndex - 1];   // ClusterIndex is the 1-based rank; Clusters is in rank order                                                                                                                                                             
-                ActiveCluster.ScrambledCount = -1;
-                RebuildClusterMoves(); // The cluster's move set (lazy)
-                ComputeSolvedInSlices(); // Solved-in-slices break-check set.
-                Score = Gpu.ScoreCube(this);
-            }
-        }
+        //public void NextCluster()
+        //{
+        //    Coherent = 0;        // new cluster -> descent
+        //    if (ActiveCubie == null)
+        //        ActiveCluster = Cube.Clusters[0];
+        //    else if (ActiveCluster.Index < Cube.Clusters.Count - 1)
+        //    { 
+        //        SolvedCubies.AddRange(ActiveCluster.Cubies);
+        //        ActiveCluster = Cube.Clusters[ActiveCluster.Index + 1]; 
+        //    }
+        //    else // whole cube solved
+        //    { 
+        //        SolvedCubies.Clear(); 
+        //        ActiveCluster = null; 
+        //    }
+        //}
 
         // The active cluster's move set (every move that turns a layer touching it) -- geometry, so it comes from
         // the cube, keyed on the target cubie. Cached; RebuildClusterMoves drops it when the target cluster changes.
-        List<int> clusterMoves;
-        public List<int> ClusterMoves => clusterMoves ??= Cube.GetClusterMoves(ActiveCubie);
-        void RebuildClusterMoves() => clusterMoves = null;
+        //List<int> clusterMoves;
+        //public List<int> ClusterMoves => clusterMoves ??= Cube.GetOrbitMoves(ActiveCubie);
+        //void RebuildClusterMoves() => clusterMoves = null;
 
         // The Solved cubies that the active cluster's free moves can actually TOUCH: those with >=1 coord in
         // validSlices (the cluster's coord values + mirrors = exactly the layers ClusterMoves turns). A solved cubie
         // outside every valid slice is never in a turned layer -> can never break, so the GPU break-check may SKIP it.
         void ComputeSolvedInSlices()
         {
-            var pos = ActiveCubie.Position;
-            var validSlices = new bool[TRubikCube.Size];
-            for (int coord = 0; coord < TAffine.N; coord++)
-            {
-                validSlices[pos[coord]] = true;
-                validSlices[TRubikCube.Size - 1 - pos[coord]] = true;
-            }
+            var validSlices = ActiveCubie.Orbit.ActiveSlices;
             SolvedInSlices = new List<TCubie>();
             foreach (var s in SolvedCubies)
             {
@@ -245,11 +285,9 @@ namespace RubikCube
             while (true)
             {
                 var moves = GetNextMoves();
-                if (Best == null)
+                if (ActiveOrbit == null)
                     return new TSolveResult { Iterations = IterationsCount, ComputeMs = ComputeTime.Elapsed.TotalMilliseconds, Trajectory = Trajectory };
-
                 foreach (var m in moves) Cube.Turn(m);
-
                 if (IterationsCount >= cap)
                     return new TSolveResult { Iterations = cap, Hung = true, ComputeMs = ComputeTime.Elapsed.TotalMilliseconds, Trajectory = Trajectory };
             }
@@ -437,7 +475,7 @@ namespace RubikCube
                 int axis = TChromosome.Rnd.Next(TAffine.N);          // any axis not in the plane (collateral only)
                 while (axis == pa[0] || axis == pa[1])
                     axis = (axis + 1) % TAffine.N;
-                seq.Add(new TMove { Plane = pick[0], Angle = pick[1], Axis = axis, Slice = child.GetPos(axis) }.Encode());
+                seq.Add(new TMove { Plane = pick[0], Angle = pick[1], Axis = axis, Slice = child.GetSliceIndex(axis) }.Encode());
                 if (SolveModeDfs(child, order, modeMask, rc - 1, seq)) return true;
                 seq.RemoveAt(seq.Count - 1);                         // dead end - undo and try the next branch
             }
@@ -467,7 +505,7 @@ namespace RubikCube
                 c.Rotate(pa, TCubie.SetAngle(bestAngle));
                 int axis = TChromosome.Rnd.Next(TAffine.N);
                 while (axis == pa[0] || axis == pa[1]) axis = (axis + 1) % TAffine.N;
-                seq.Add(new TMove { Plane = bestPlane, Angle = bestAngle, Axis = axis, Slice = c.GetPos(axis) }.Encode());
+                seq.Add(new TMove { Plane = bestPlane, Angle = bestAngle, Axis = axis, Slice = c.GetSliceIndex(axis) }.Encode());
                 rc--;
             }
             return seq;
@@ -485,7 +523,7 @@ namespace RubikCube
                 //float s = 0f;
                 //for (int r = 0; r < TAffine.N; r++) s += source.Transform.M[r, 0] * source.Transform.M[r, 0];
                 //s = (float)Math.Sqrt(s);
-                c.Transform.M = (source.Transform.M * D.Transpose()) * (1f / TCubie.Scaling[0]);   // X = M.Dᵀ, rescaled back to s
+                c.Transform.M = source.Transform.M * D.Transpose();   // X = M.Dᵀ, rescaled back to s
                 c.Rotate(TAffine.Planes[0], TCubie.SetAngle(0));   // no-op turn: invalidate the State cache after the M overwrite
             }
             return c;
@@ -513,7 +551,7 @@ namespace RubikCube
                 c.Rotate(pa, TCubie.SetAngle(bestAngle));
                 int axis = TChromosome.Rnd.Next(TAffine.N);
                 while (axis == pa[0] || axis == pa[1]) axis = (axis + 1) % TAffine.N;
-                seq.Add(new TMove { Plane = bestPlane, Angle = bestAngle, Axis = axis, Slice = c.GetPos(axis) }.Encode());
+                seq.Add(new TMove { Plane = bestPlane, Angle = bestAngle, Axis = axis, Slice = c.GetSliceIndex(axis) }.Encode());
                 rc--;
             }
             return seq;
@@ -549,7 +587,7 @@ namespace RubikCube
                 int axis = TChromosome.Rnd.Next(TAffine.N);          // any axis not in the plane (collateral only)
                 while (axis == pa[0] || axis == pa[1])
                     axis = (axis + 1) % TAffine.N;
-                seq.Add(new TMove { Plane = pick[0], Angle = pick[1], Axis = axis, Slice = c.GetPos(axis) }.Encode());
+                seq.Add(new TMove { Plane = pick[0], Angle = pick[1], Axis = axis, Slice = c.GetSliceIndex(axis) }.Encode());
             }
             return seq;
         }
@@ -579,14 +617,10 @@ namespace RubikCube
         public List<int> GetSolveSeqDirect(TCubie source, TMatrix D, double subBias = 0.75)
         {
             var c = source.Copy();               // real orientation + real position
-            float s = TCubie.Scaling[0];
-            //float s = 0f;                         // scale of the (uniformly scaled) orientation, from column 0
-            //for (int r = 0; r < TAffine.N; r++) s += source.Transform.M[r, 0] * source.Transform.M[r, 0];
-            //s = (float)Math.Sqrt(s);
-            float half = 0.5f * s;                // |entry| > half  <=>  a real (non-zero) matrix element
+            float half = 0.5f;                // |entry| > half  <=>  a real (non-zero) matrix element
             if (D != null)
             {
-                c.Transform.M = (source.Transform.M * D.Transpose()) * (1f / s);   // X = M.Dᵀ, rescaled back to s
+                c.Transform.M = source.Transform.M * D.Transpose();   // X = M.Dᵀ
                 c.Rotate(TAffine.Planes[0], TCubie.SetAngle(0));   // we know it isn't in state D
             }
             var seq = new List<int>();
@@ -625,7 +659,7 @@ namespace RubikCube
                 int axis = TChromosome.Rnd.Next(TAffine.N);          // any axis not in the plane (collateral only)
                 while (axis == pa[0] || axis == pa[1])
                     axis = (axis + 1) % TAffine.N;
-                seq.Add(new TMove { Plane = pick[0], Angle = pick[1], Axis = axis, Slice = c.GetPos(axis) }.Encode());
+                seq.Add(new TMove { Plane = pick[0], Angle = pick[1], Axis = axis, Slice = c.GetSliceIndex(axis) }.Encode());
             }
             return seq;
         }
@@ -658,11 +692,11 @@ namespace RubikCube
         public static bool Diagnostic;       // set by Gpu.SeedStats: enables the census + report in BuildSeedMoves
         // A/B switch: true -> new M-driven SUB/SUP decomposition (GetSolveSeqDirect); false -> legacy order/mode
         // draw-and-reject (fast greedy / DFS). Old paths are kept intact below for comparison, never deleted.
-        public static bool UseDirectSeed = true;
+        public static bool UseDirectSeed = false;
         // A/B switch for the coherence phase (only when UseDirectSeed): true -> retarget the seed to a BLOCK
         // orientation (build k+k / collapse the gateway) instead of solving the cubie to identity; false -> direct
         // seed always targets identity (the descent goal), which fights the coherence build. Descent is unaffected.
-        public static bool CoherenceRetarget = true;
+        public static bool CoherenceRetarget = false;
         public string LastSeedReport = "";   // filled by BuildSeedMoves (only when Diagnostic); shown by Seed Pool Stats
         private int lastMovesApplied;
 
@@ -678,7 +712,7 @@ namespace RubikCube
         {
             uint idPack = new TAffine().OrthoPack();             // identity orientation pack (compute once)
             var groups = new Dictionary<uint, List<TCubie>>();
-            foreach (var cu in ActiveCluster.Cubies)
+            foreach (var cu in ActiveOrbit.Cubies)
             {
                 uint key = cu.Transform.OrthoPack();
                 if (key == idPack) continue;                     // identity = solved background, not a merge group
@@ -705,6 +739,7 @@ namespace RubikCube
         {
             targetCubieId = ActiveCubie.Id;
             TCubie source = ActiveCubie;
+            var D = new TAffine();
             TAffine X = source.Transform.Clone(); // default (descent / single group -> solve)
             List<TCubie> group = null;
             if (CoherenceRetarget && Coherent != 0)
@@ -718,15 +753,18 @@ namespace RubikCube
                     {
                         List<TCubie> g2;
                         do { g2 = atMin[TChromosome.Rnd.Next(atMin.Count)]; } while (g2 == group);
-                        var DT = g2[0].Transform.M.Transpose() * (1f / TCubie.Scaling[0]);                       // D = partner group's orientation (build k+k)
-                        X.M = source.Transform.M * DT;
+                        D.M = g2[0].Transform.M;                       // D = partner group's orientation (build k+k)
+                        X.M = source.Transform.M * D.M.Transpose();
                         var c = source.Copy();
-                        c.Transform.Origin = DT * c.Transform.Origin;
-                        targetCubieId = TCubie.DimsSizes.CoordsToBitIndex(c.Position);
+                        c.PositionIndex = source.HomeIndex;
+                        c.Transform.Origin = D.M * c.Transform.Origin;
+                        targetCubieId = TCubie.DimsSizes.SubToBit(c.Position);
+                        ActiveCubie = source;
                     }
                 }
             }
-            collAxis = CoLayerAxis(source, group);              // keep rep's block together across the seed
+            Gpu.TargetD = D.OrthoPack();
+            collAxis = (uint)CoLayerAxis(source, group);              // keep rep's block together across the seed
             return X.OrthoPack();
         }
 
@@ -735,17 +773,18 @@ namespace RubikCube
         // could turn the pair's SPLIT axis -> 3+1 instead of 2+2->4). The move rotates in a plane not containing this
         // axis, so rep's (and the group's) coord on it is stable -> the block stays co-layered on it the whole seed.
         // 0xFFFFFFFF (no group / descent / not co-layered) -> the shader falls back to a random collateral axis.
-        static uint CoLayerAxis(TCubie rep, List<TCubie> group)
+        static int CoLayerAxis(TCubie rep, List<TCubie> group)
         {
-            if (group == null) return 0xFFFFFFFFu;
-            for (int k = 0; k < TAffine.N; k++)
-            {
-                int c = rep.GetPos(k);
-                bool allSame = true;
-                foreach (var m in group) if (m.GetPos(k) != c) { allSame = false; break; }
-                if (allSame) return (uint)k;
-            }
-            return 0xFFFFFFFFu;
+            if (group != null)
+                for (int k = 0; k < TAffine.N; k++)
+                {
+                    int c = rep.GetSliceIndex(k);
+                    bool allSame = true;
+                    foreach (var m in group) 
+                        if (m.GetSliceIndex(k) != c) { allSame = false; break; }
+                    if (allSame) return k;
+                }
+            return -1;
         }
 
         // Packs up to numSeeds per-specimen seed sequences into a flat buffer (stride genes each, unused
@@ -897,7 +936,8 @@ namespace RubikCube
                 else
                 {
                     dupes++;
-                    if (Saturated()) break;                           // long run with no new manoeuvre: exhausted
+                        if (dupes > target) break;
+                    //if (Saturated()) break;                           // long run with no new manoeuvre: exhausted
                 }
             }
 

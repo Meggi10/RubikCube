@@ -29,7 +29,7 @@ struct Light {
     vec4 Att;        // xyz = constant / linear / quadratic attenuation
 };
 
-layout(std140, binding = 10) uniform LightsBuffer {
+layout(std140, binding = 9) uniform LightsBuffer {
     vec4 LightHeader;              // x = number of active lights
     Light Lights[MAX_LIGHTS];
 };
@@ -83,7 +83,7 @@ vec3 shade()
             vec3 d = lgt.Position.xyz - fPos;
             float dist = length(d);
             L = d / max(dist, 1e-4);
-            att = 1.0 / (lgt.Att.x + lgt.Att.y * dist + lgt.Att.z * dist * dist);
+            att = lgt.Att.x + lgt.Att.y * dist + lgt.Att.z * dist * dist;
         }
         vec3 ambient = lgt.Ambient.xyz * matDiffuse * ao;
         float diff = max(dot(Nw, L), 0.0);
@@ -91,7 +91,7 @@ vec3 shade()
         vec3 H = normalize(L + V);
         float spec = pow(max(dot(Nw, H), 0.0), shininess);
         vec3 specular = lgt.Specular.xyz * matSpecular * spec;
-        lit += ambient + att * (diffuse + specular);
+        lit += ambient + (diffuse + specular) / att;
     }
     return lit;
 }

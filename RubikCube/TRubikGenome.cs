@@ -13,11 +13,10 @@ namespace RubikCube
         public int StartPos;
         public int StopPos;
         public int BestMovesCount;
-        public uint Structure;                  // packed coherence piece histogram; 0 = not decomposed
-        public float Ladder;                     // integer structure value the coherence accept compares -- computed on the GPU (see Setup: Ladder)
-        public uint SeedLen;
-        //public static List<int> FreeMoves;
-        public static TRubikCube RubikCube;
+        //public uint Structure;                  // packed coherence piece histogram; 0 = not decomposed
+        //public uint Ladder;                     // integer structure value the coherence accept compares -- computed on the GPU (see Setup: Ladder)
+        //public uint SeedLen;
+        //public static TRubikCube RubikCube;
         public static List<List<int>> RevSeqs;
         public static int HighScore;
 
@@ -27,30 +26,53 @@ namespace RubikCube
             BestMovesCount = (int)buffer[1];
             for (int i = 0; i < BestMovesCount; i++)
                 Genes[i] = buffer[i + 2];
-            Structure = (uint)buffer[GenesLength + 2];   // appended after Moves[] - see struct Specimen
-            Ladder = BitConverter.Int32BitsToSingle(buffer[GenesLength + 3]);      // and the ladder value after it
-            SeedLen = (uint)buffer[GenesLength + 4];
+            //Structure = (uint)buffer[GenesLength + 2];   // appended after Moves[] - see struct Specimen
+            ////Ladder = BitConverter.Int32BitsToSingle(buffer[GenesLength + 3]);      // and the ladder value after it
+            //Ladder = (uint)buffer[GenesLength + 3];      // and the ladder value after it
+            //SeedLen = (uint)buffer[GenesLength + 4];
         }
 
         // Decodes the packed coherence histogram into a readable label, biggest pieces first: "4+2", "2+1+1".
         // 5 bits per bucket; bucket b holds the count of pieces of size 2^(n-1-b). 0 = not decomposed.
-        public static string DescribeStructure(uint packed, int n)
+        public static string DescribeStructure(uint packed, uint levelSizes)
         {
             if (packed == 0) return "-";
             var parts = new List<string>();
-            for (int b = 0; b < n; b++)
+            var shift = 0;
+            //var sizeShift = (TAffine.N - 1) * (TAffine.N - 2) / 2;
+            for (int b = 1; b < TAffine.N; b++)
             {
-                int count = (int)((packed >> (5 * b)) & 31u);
-                int size = 1 << (n - 1 - b);
+                //int count = (int)((packed >> (5 * b)) & 31u);
+                int count = (int)((packed >> shift) & (1 << b) - 1);
+                int size = 1 << (TAffine.N - b);
+                //int sizeBits = TAffine.N - 1 - b;
+                //int size = (int)((levelSizes >> sizeShift) & (1 << sizeBits) - 1) + 1;
+                shift += b;
+                //sizeShift -= sizeBits;
                 for (int i = 0; i < count; i++) parts.Add(size.ToString());
             }
             return parts.Count == 0 ? "-" : string.Join("+", parts);
         }
 
-        // Size of the LARGEST coherent block in a packed histogram; 0 when there is none (residual above the
-        // gateway, so the evaluator never decomposed it). Buckets run biggest-first, so the first non-empty
-        // one is the answer. Drives the WALKING FLOOR - see the FLOOR comment in EvaluateMicro.
-        public static int LargestPiece(uint packed, int n)
+        public static string DescribeStructure2(uint packed, int n)
+        {
+            if (packed == 0) return "-"; 
+            var parts = new List<string>(); 
+            int offset = 0; 
+            for (int b = 1; b <= n; b++) // omit singletons
+            { 
+                int width = b;                     // bits needed for bucket b
+                uint mask = ((1u << width) - 1u); 
+                int count = (int)((packed >> offset) & mask); 
+                int size = 1 << (n - b);          // same ordering as original
+                for (int i = 0; i < count; i++) parts.Add(size.ToString()); 
+                offset += width; 
+            } return parts.Count == 0 ? "-" : string.Join("+", parts); }
+
+                // Size of the LARGEST coherent block in a packed histogram; 0 when there is none (residual above the
+                // gateway, so the evaluator never decomposed it). Buckets run biggest-first, so the first non-empty
+                // one is the answer. Drives the WALKING FLOOR - see the FLOOR comment in EvaluateMicro.
+                public static int LargestPiece(uint packed, int n)
         {
             for (int b = 0; b < n; b++)
                 if (((packed >> (5 * b)) & 31u) != 0u)
@@ -151,6 +173,45 @@ namespace RubikCube
             //MoveCount = pos;
             //Macromize();
         }
+
+        public static string GetMoveCodeNames(ReadOnlySpan<float> genes)
+        {
+            var sb = new System.Text.StringBuilder(genes.Length * 2);
+            var lastCodeName = 'A';
+            var baseNames = new Dictionary<int, char>();
+
+            foreach (var geneF in genes)
+            {
+                int gene = (int)geneF;
+                int angle = gene & 3;
+
+                // Wyciągamy samą "ścianę" (Slice, Axis, Plane) zerując 2 najmłodsze bity kąta
+                int baseFace = gene & ~3;
+
+                if (!baseNames.TryGetValue(baseFace, out char letter))
+                {
+                    letter = lastCodeName++;
+                    baseNames.Add(baseFace, letter);
+                }
+
+                // Formatujemy wynik w zależności od kąta (1 = +90°, 2 = 180°, 3 = -90°)
+                if (angle == 1)
+                {
+                    sb.Append(letter); // np. 'A'
+                }
+                else if (angle == 3)
+                {
+                    sb.Append(char.ToLower(letter)); // np. 'a' (odpowiednik TMove.GetRevCode)
+                }
+                else if (angle == 2)
+                {
+                    sb.Append(letter).Append('2'); // np. 'A2'
+                }
+            }
+
+            return sb.ToString();
+        }
+
 
         public void Commute(int geneIdx)
         {
